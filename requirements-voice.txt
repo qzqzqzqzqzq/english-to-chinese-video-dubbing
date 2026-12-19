@@ -1,0 +1,11 @@
+# Isolated from the newer Hugging Face stack used by faster-whisper.
+qwen-tts==0.1.1
+torch==2.11.0+cu128
+torchaudio==2.11.0+cu128
+transformers==4.57.3
+accelerate==1.12.0
+huggingface-hub==0.36.2
+numpy==2.4.6
+soundfile==0.14.0
+librosa==0.11.0
+gradio==6.17.3
