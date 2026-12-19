@@ -88,10 +88,27 @@ def synthesize(rows,x,cache,dest,progress):
     subtitles(dest)
 
 
-def encode(p,a,duration,mode,place,cache,dest,tmp,progress):
+def encode(p,a,duration,mode,place,cache,dest,tmp,progress,layout=None):
     progress('encode',detail='准备画面与音轨')
     vf='pad=ceil(iw/2)*2:ceil(ih/2)*2'
-    if mode!='off':
+    extra=[]
+    layer=None
+    layer_weight=0
+    if mode!='off' and layout is not None:
+        from caption_layout import Layout,read_cues,still_args,write_layer
+        from PySide6.QtGui import QImage
+        layout=Layout.parse(layout)
+        cues=read_cues(dest/('双语.srt' if mode=='both' else '中文.srt'))
+        first=QImage.fromData(dub.cmd(*still_args(p,a)))
+        if first.isNull():raise ValueError('无法读取视频画面尺寸')
+        geo=layout.geometry(first.width(),first.height())
+        layer=temporary(tmp.with_suffix('.mkv'))
+        print('STAGING',layer,flush=True)
+        layer_weight=.04
+        def preparing(i,n):
+            progress('encode',i*layer_weight,n,f'字幕排版  {i} / {n}')
+        extra=['-i',layer,'-filter_complex',geo.filters(),'-map','[out]','-map','1:a:0']
+    elif mode!='off':
         sub=dest/('双语.srt' if mode=='both' else '中文.srt')
         (cache/'captions.srt').write_bytes(sub.read_bytes())
         size=15 if mode=='both' else 18
@@ -99,10 +116,16 @@ def encode(p,a,duration,mode,place,cache,dest,tmp,progress):
     def report(line):
         if line.startswith('out_time_us=') and line[12:].isdigit():
             t=min(duration,int(line[12:])/1e6)
-            progress('encode',t,duration,f'{dub.stamp(t)[:8]} / {dub.stamp(duration)[:8]}')
-    run([dub.ff,'-nostdin','-v','error','-y','-ss',a,'-i',p,'-i',dest/'中文.wav','-t',duration,
-             '-map','0:v:0','-map','1:a:0','-vf',vf,'-c:v','libx264','-preset','veryfast','-crf','18',
-             '-pix_fmt','yuv420p','-c:a','aac','-b:a','160k','-movflags','+faststart','-progress','pipe:1',tmp],report,cache)
+            progress('encode',duration*layer_weight+t*(1-layer_weight),duration,f'{dub.stamp(t)[:8]} / {dub.stamp(duration)[:8]}')
+    try:
+        if layer:
+            write_layer(layer,cues,geo,layout,mode=='both',preparing)
+        else:extra=['-map','0:v:0','-map','1:a:0','-vf',vf]
+        run([dub.ff,'-nostdin','-v','error','-y','-ss',a,'-i',p,'-i',dest/'中文.wav',*extra,'-t',duration,
+             '-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p',
+             '-c:a','aac','-b:a','160k','-movflags','+faststart','-progress','pipe:1',tmp],report,cache)
+    finally:
+        if layer:layer.unlink(missing_ok=True)
     progress('encode',1,1,'校验画面与音轨')
     if abs(info(tmp)[2]-duration)>.25:raise ValueError('输出长度异常，请检查视频时间戳')
 
@@ -185,7 +208,8 @@ def main(p,a,d,mode,place='bottom',options=None):
             staged[target]=tmp
             print('STAGING',tmp,flush=True)
             if k=='video':
-                encode(p,a,duration,mode,place,cache,dest,tmp,progress)
+                encode(p,a,duration,mode,place,cache,dest,tmp,progress,
+                       options.get('layout') if not legacy else None)
             else:
                 def saving(stage,n,size,name):
                     progress('copy',copied+n,total,name)

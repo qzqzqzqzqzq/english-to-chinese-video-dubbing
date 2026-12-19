@@ -1,9 +1,12 @@
 """Compact export sheet, with one selection per file type."""
 from pathlib import Path
+from dataclasses import asdict
 from PySide6.QtCore import Qt,QRectF,QPointF
 from PySide6.QtGui import QPainter,QColor,QPen
 from PySide6.QtWidgets import QCheckBox,QHBoxLayout,QLabel,QFileDialog
-from ui_kit import Sheet,Button,Segments,font,mix,tween,run
+from ui_kit import Sheet,Button,Segments,font,mix,tween,run,notify
+from caption_layout import Layout,read_cues
+from caption_ui import CaptionSheet
 
 
 class ExportChoice(QCheckBox):
@@ -56,15 +59,22 @@ class ExportChoice(QCheckBox):
 
 
 class ExportSheet(Sheet):
-    def __init__(self,parent,directory,mode,place,icon):
+    def __init__(self,parent,directory,mode,place,icon,layout=None):
         super().__init__(parent)
         self.setFixedWidth(512)
         self.title('导出')
         self.v.setSpacing(8)
-        caption=['中文字幕','双语字幕','无字幕'][mode]
-        detail='中文配音   ·   '+caption
-        if mode!=2:detail+='   ·   '+['底部','顶部'][place]
-        self.video=ExportChoice('合成视频','MP4',icon('clip','#cdbbff'),detail)
+        self.mode,self.place=mode,place
+        self.captionLayout=layout
+        self.video=ExportChoice('合成视频','MP4',icon('clip','#cdbbff'),self.description())
+        videoRow=QHBoxLayout(self.video)
+        videoRow.setContentsMargins(0,0,10,0)
+        videoRow.addStretch()
+        self.layoutButton=Button('字幕布局')
+        self.layoutButton.setFixedHeight(34)
+        self.layoutButton.setToolTip('预览字幕位置，或在画面下方留空')
+        self.layoutButton.clicked.connect(self.editLayout)
+        videoRow.addWidget(self.layoutButton)
         self.v.addWidget(self.video)
         separate=QLabel('单独导出')
         separate.setStyleSheet('color:#c3c5d5;font-size:13px;margin-top:6px;margin-bottom:1px')
@@ -93,6 +103,37 @@ class ExportSheet(Sheet):
             choice.toggled.connect(self.updateSelection)
         self.video.setChecked(True)
 
+    def description(self):
+        text='中文配音  ·  '+['中文字幕','双语字幕','无字幕'][self.mode]
+        if self.mode==2:return text
+        if self.captionLayout and self.captionLayout!=Layout.preset(self.mode,self.place):
+            gap=self.captionLayout.gap
+            return text+('  ·  留空 '+str(gap)+'%' if gap else '  ·  自定义')
+        return text+'  ·  '+['底部','顶部'][self.place]
+
+    def editLayout(self):
+        studio=self.parentWidget()
+        try:
+            cues=read_cues(studio.projectDir/('双语.srt' if self.mode else '中文.srt'))
+        except (OSError,ValueError):
+            notify(self,'无法预览字幕','请检查当前项目的字幕文件。')
+            return
+        start=studio.wave.a
+        dlg=CaptionSheet(self,studio.src,cues,start,studio.absolute()-start,
+                         self.mode,self.place,self.captionLayout,studio.wave.part)
+        if dlg.exec():
+            # Explicitly applying the preview also applies its renderer at preset coordinates.
+            self.captionLayout=dlg.value
+            self.video.detail=self.description()
+            self.video.setAccessibleName('合成视频 MP4 '+self.video.detail)
+            self.video.update()
+        dlg.deleteLater()
+
+    def layoutOptions(self):
+        if self.video.isChecked() and self.mode!=2 and self.captionLayout:
+            return asdict(self.captionLayout)
+        return None
+
     def setDirectory(self,path):
         self.directory=Path(path)
         self.path.setToolTip(str(self.directory))
@@ -110,6 +151,7 @@ class ExportSheet(Sheet):
         return items
 
     def updateSelection(self):
+        self.layoutButton.setVisible(self.video.isChecked() and self.mode!=2)
         count=len(self.items())
         self.ok.setEnabled(bool(count))
         self.ok.setText(f'导出 {count} 项' if count>1 else '导出')

@@ -37,7 +37,16 @@ The desktop interface is in Chinese. These are the controls you need for your fi
 | WAV | A standalone 24 kHz Mandarin voice track for editing or mixing |
 | SRT | Chinese or bilingual Chinese–English subtitles timed to the generated speech |
 
-Clear **合成视频** to skip video encoding when exporting only audio or subtitles. Existing hardcoded subtitles remain in the picture. Choose **顶部** to put new captions above them.
+Clear **合成视频** to skip video encoding when exporting only audio or subtitles. Standalone SRT files contain only text and timing.
+
+### When captions cover the picture
+
+Select Chinese or bilingual captions in the main window. Open **Export → Composed video → Caption layout (导出 → 合成视频 → 字幕布局)**. Scrub through the cues or click **预览长句** to check how a long line wraps.
+
+- **Overlay (画面内)** lets you drag the captions and fine-tune their position with the arrow keys. **水平居中** centers them horizontally at the current height.
+- **Bottom margin (底部留空)** shrinks the picture proportionally and keeps it centered at the top. Captions sit in a black band that takes up 8%–32% of the frame height. Black side margins preserve the full picture.
+
+Apply the layout to the full video or selected clip. Every cue shares the same position. After a successful export, the app remembers the layout for that video, range and caption settings. You can change it without regenerating speech. Text already embedded in the source remains visible.
 
 ### Try the sample
 

@@ -12,6 +12,7 @@ from motion import MotionCard, preference
 from media_export import folders,project,current,NAMES,LABELS
 from task_ui import Track,Estimate,PHASES
 from export_ui import ExportSheet
+from caption_layout import Layout
 from ui_kit import Button, Segments, TitleRow, ResizeHandles, HoverHint, win_button, notify, setup_fonts, font, app_identity
 from PySide6.QtCore import QProcessEnvironment, QTemporaryDir
 root=Path(__file__).resolve().parent
@@ -747,12 +748,24 @@ class Studio(QWidget):
             self.scopeNote.setText(self.scope.checkedButton().text())
             subtitle=self.subs.checkedButton().text()
             if self.subs.checkedId()!=2:subtitle+='  ·  '+self.align.checkedButton().text()
+            layout=getattr(self,'options',{}).get('layout')
+            if layout:
+                label='底部留空' if layout['gap'] else '自定义位置'
+                subtitle=self.subs.checkedButton().text()+'  ·  '+label
             self.subsNote.setText(subtitle)
             self.sig.setEffect(preference(self.prefs))
         else:self.refreshAssets()
         self.sig.setActive(busy,'encode' if self.action=='export' else 'extract')
         self.syncMotion()
         self.arrange()
+
+    def captionKey(self):
+        return (f'caption/{self.key()}/{self.wave.a}-{self.wave.b}/'
+                f'{self.subs.checkedId()}-{self.align.checkedId()}')
+
+    def savedLayout(self):
+        try:return Layout.parse(json.loads(self.prefs.value(self.captionKey(),'')))
+        except (ValueError,TypeError,OverflowError):return None
 
     def start(self):
         if self.busy:
@@ -772,12 +785,14 @@ class Studio(QWidget):
         self.refreshAssets()
         if self.projectDir:
             default=self.prefs.value('exportFolder',str(root/'导出'))
-            dlg=ExportSheet(self,default,self.subs.checkedId(),self.align.checkedId(),icon)
+            dlg=ExportSheet(self,default,self.subs.checkedId(),self.align.checkedId(),icon,self.savedLayout())
             accepted=dlg.exec()
             items=dlg.items();directory=str(dlg.directory)
+            layout=dlg.layoutOptions()
             dlg.deleteLater()
             if not accepted or not items:return
             options=dict(action='export',project=self.projectDir.name,items=items,directory=directory)
+            if layout:options['layout']=layout
         else:
             options=dict(action='generate')
         self.launch(options)
@@ -838,6 +853,10 @@ class Studio(QWidget):
             title='配音失败' if generated else '导出失败'
             self.status(0,title);notify(self,title,self.err or '请查看'+Path(self.log.name).name)
         else:
+            if 'video' in self.saved and self.subs.checkedId()!=2:
+                if 'layout' in self.options:
+                    self.prefs.setValue(self.captionKey(),json.dumps(self.options['layout']))
+                else:self.prefs.remove(self.captionKey())
             if generated or 'video' in self.saved:
                 self.result=self.saved['generate']/'中文.wav' if generated else self.saved['video']
                 self.offset=self.startms;self.length=self.endms-self.startms
