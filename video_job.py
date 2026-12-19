@@ -3,7 +3,7 @@ from pathlib import Path
 import sys,os,json,subprocess as sp,hashlib,re,traceback
 import av,soundfile as sf,numpy as np
 import dub
-from video_voice import clip
+from video_voice import cached,clip
 from media_export import folders,project,current,temporary,copy_asset,NAMES,targets
 root=dub.root
 def info(p):
@@ -64,22 +64,36 @@ def synthesize(rows,x,cache,dest,progress):
     dub.write(voice/'任务.json',list(todo.items()))
     progress('voice',detail='加载模型与讲者音色')
     device='GPU'
+    state=(0,len(todo),0.)
+    batch=0
     def phase(line):
-        nonlocal device
+        nonlocal device,state,batch
         if line.startswith('DEVICE '):
             device=line[7:].replace('NVIDIA GeForce ','').replace(' Laptop GPU','')
         elif line.startswith('SYNTH '):
             _,i,n,work,budget=line.split()
-            progress('voice',int(i),int(n),f'{i} / {n} 句   ·   {device}',float(work)/max(1,float(budget)))
-    if any(not clip(voice,z).exists() for z in todo):
+            state=(int(i),int(n),float(work)/float(budget) if float(budget)>0 else 1.)
+        elif line.startswith('BATCH '):
+            batch=int(line.split()[1])
+        elif not line.startswith(('COOLING ','COOLED ')):
+            return
+        i,n,fraction=state
+        detail=f'{i} / {n} 句   ·   {device}'
+        if line.startswith('COOLING '):
+            detail=f'{i} / {n} 句   ·   显卡 {line.split()[1]}°C，降温后自动继续'
+        elif batch and i<n:
+            detail+=f'   ·   {batch} 句并行' if batch>1 else '   ·   单句'
+        progress('voice',i,n,detail,fraction)
+    if any(not cached(clip(voice,z)) for z in todo):
         for attempt in range(3):
             try:
                 run([root/'.dub/lab/env/Scripts/python.exe','-X','utf8','-u',root/'video_voice.py',voice],phase)
                 break
-            except RuntimeError:
-                if attempt==2 or os.getenv('SHENGYING_UNATTENDED')!='1':raise
+            except RuntimeError as exc:
+                if 'CoolingError' in str(exc) or attempt==2 or os.getenv('SHENGYING_UNATTENDED')!='1':raise
                 progress('voice',detail='恢复合成引擎')
                 os.environ['SHENGYING_BATCH_SIZE']=str([6,2][attempt])
+                os.environ['SHENGYING_VOICE_ENGINE']='stock'
     progress('align')
     def align(i,n):
         progress('align',i,n,f'{i} / {n} 段')

@@ -61,6 +61,7 @@ Generate the lesson shown above using an installed Windows English (United State
 
 - **Resume a job.** The app saves recognition results, translations and synthesized lines under `视频输出/`. Keep the source file, path, selection and model settings unchanged to reuse them after stopping.
 - **Adjust translation batches.** The default limit is 10,000 source characters per request. The app prefers sentence boundaries and displays a retry countdown during temporary outages.
+- **Automatic speech batching.** The worker groups lines by estimated speaking time and adjusts concurrency using free GPU memory, temperature and observed speed. The progress area shows the batch size. The worker splits failed batches and pauses to cool down when needed. The final track follows the original timeline.
 - **Fix a line.** Edit its `zh` field in the project's `OpenAI_*/讲稿.json`, save and generate again. Unchanged lines can reuse cached speech. Check `建议复核.txt` for lines that needed substantial changes in speed.
 
 ## Where your data goes
@@ -82,6 +83,10 @@ Each job uses a single reference voice, so single-speaker recordings work best. 
 - Drop audio files onto **拖入音频-只生成讲稿.cmd** for a draft, **拖入音频-本地配音.cmd** for local Kokoro speech or **拖入音频-在线男声.cmd** for an online voice. The online voice option sends Mandarin text to Microsoft's speech service.
 
 ## Development and tests
+
+The speech worker uses CUDA Graphs for the 15 predictor steps in each audio frame. For each new batch shape it checks the generated codes against the original predictor using the same inputs and random state. Capture failures trigger direct decoding. A mismatch switches back to the original predictor. Waveform decoding uses smaller groups of complete sentences to bound memory use.
+
+To troubleshoot, set `SHENGYING_VOICE_ENGINE` to `graph`, `direct` or `stock` and optionally set `SHENGYING_BATCH_SIZE` to a ceiling from 1 to 16 before launching the studio. Run `.\.dub\lab\env\Scripts\python.exe -X utf8 test_voice_cuda.py` to check generated codes, RNG state and fallback behavior locally.
 
 The PySide6 studio and the speech synthesizer run in separate environments to isolate their dependencies. After installing the studio and a Windows English (United States) speech voice, run the checks below. They generate a local sample and use a mock translation server and synthetic test audio for export. No API key is needed.
 

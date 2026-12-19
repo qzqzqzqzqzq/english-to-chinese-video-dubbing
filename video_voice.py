@@ -7,6 +7,8 @@ from pathlib import Path
 import sys
 import time
 
+from voice_schedule import CoolingError, GpuFeedback, Planner, bounded_codec, seconds
+
 RATE = 24000
 
 
@@ -60,23 +62,31 @@ def save(folder, text, x):
     tmp.replace(target)
 
 
-def synthesize(folder, jobs, model, prompt, torch, batch_size):
+def synthesize(folder, jobs, model, prompt, torch, batch_size, feedback=None, decoder=None):
     total = len(jobs)
     pending = [(i, z, d) for i, (z, d) in enumerate(jobs, 1)
                if not cached(clip(folder, z))]
     done = total - len(pending)
-    # The decoder pads each batch to its longest line.
-    pending.sort(key=lambda j: len(j[1]) + min(9, j[2]) * 1.5)
+    pending.sort(key=lambda job: seconds(job[1],job[2]))
+    lengths = [seconds(z,d) for _,z,d in pending]
+    plan = Planner(batch_size)
+    # Assign an immutable share of projected batch work to each sentence.
+    # Changing batch size midway can never undo reported progress.
+    weights = []
+    while len(weights) < len(pending):
+        n = plan.choose(lengths,len(weights),None,None)
+        cost = .4 + lengths[len(weights)+n-1]
+        weights.extend([cost/n]*n)
 
-    # Short lines are deliberately processed first. Estimate work from the
-    # longest line of each padded batch, excluding audio already on disk.
-    def weight(group):
-        return 5 + max(len(z) + min(9, d)*1.5 for _,z,d in group)
-
-    def remaining(offset):
-        return sum(weight(pending[j:j+batch_size]) for j in range(offset,len(pending),batch_size))
+    def release():
+        if decoder:
+            decoder.clear()
+        gc.collect()
+        torch.cuda.empty_cache()
 
     def generate(group, attempt=0):
+        if feedback:
+            feedback.tick()
         texts = [z for _, z, _ in group]
         if attempt >= 2:
             texts = [z.rstrip('，、；,; ') + '。' if not z.endswith(('。','？','！','.','?','!')) else z
@@ -98,36 +108,49 @@ def synthesize(folder, jobs, model, prompt, torch, batch_size):
             try:
                 wavs, rate = generate([job], n)
                 x = clean_audio(wavs[0], rate)
+            except CoolingError:
+                raise
             except Exception as exc:
                 print(f'单句合成异常 第{i}条 第{n+1}次 {type(exc).__name__}', flush=True)
                 if n == attempts-1:
                     raise RuntimeError(f'第{i}条多次合成失败，已保留其他句子的缓存。{z[:48]}') from exc
             else:
                 save(folder, z, x)
-                return
-            gc.collect()
-            torch.cuda.empty_cache()
+                return len(x)/RATE
+            if decoder:
+                decoder.mode = 'stock'
+            release()
 
     start = time.monotonic()
     todo = len(pending)
     k = 0
     work = 0
-    budget = remaining(0)
+    budget = sum(weights)
     print('SYNTH',done,total,work,budget,flush=True)
     while k < todo:
-        group = pending[k:k+batch_size]
-        k += len(group)
+        if feedback:
+            feedback.hot = False
+            feedback.tick(force=True)
+        available = feedback.available() if feedback else None
+        temperature = feedback.temp if feedback else None
+        size = plan.choose(lengths,k,available,temperature)
+        group = pending[k:k+size]
+        print('BATCH',size,'预计最长',round(lengths[k+size-1],2),'秒',
+              '可用显存 MiB',int(available or 0),'温度',temperature,flush=True)
+        batch_start = time.monotonic()
+        audio_seconds = 0.
         wavs = None
-        if len(group) > 1:
+        if size > 1:
             try:
                 wavs, rate = generate(group)
+            except CoolingError:
+                raise
             except Exception as exc:
-                print('批量合成异常，改为逐句重试', type(exc).__name__, flush=True)
-                batch_size = max(1, batch_size//2)
-                budget = work + weight(group) + remaining(k)
+                plan.failed(size)
+                print('批量合成异常，分批重试',type(exc).__name__,size,'->',plan.limit,flush=True)
             if wavs is None:
-                gc.collect()
-                torch.cuda.empty_cache()
+                release()
+                continue
         for j, job in enumerate(group):
             x = None
             if wavs is not None:
@@ -136,13 +159,33 @@ def synthesize(folder, jobs, model, prompt, torch, batch_size):
                 except (TypeError, ValueError, IndexError):
                     print('无效语音，单独重试', job[0], flush=True)
             if x is None:
-                single(job)
+                audio_seconds += single(job)
             else:
                 save(folder, job[1], x)
+                audio_seconds += len(x)/RATE
             done += 1
-        work += weight(group)
+            work += weights[k+j]
+        k += size
+        elapsed = time.monotonic()-batch_start
+        if feedback:
+            feedback.tick(force=True)
+        plan.completed(size,lengths[k-1],audio_seconds,elapsed,feedback and feedback.hot)
         print('SYNTH',done,total,work,budget,flush=True)
-        print(f'C 批次已保存 {done}/{total}  本次耗时 {time.monotonic()-start:.1f} 秒', flush=True)
+        print(f'批次已保存 {done}/{total}  本批 {elapsed:.2f} 秒  语音 {audio_seconds:.2f} 秒'
+              f'  本次耗时 {time.monotonic()-start:.1f} 秒', flush=True)
+
+
+def accelerate(model, feedback, engine):
+    try:
+        from voice_decode import install
+        decoder = install(model, engine if engine in ('graph','direct') else 'stock', feedback.tick)
+    except (ImportError, AttributeError, ValueError, TypeError) as exc:
+        print('DECODE 使用原生推理',type(exc).__name__,flush=True)
+        return None
+    codec = model.model.speech_tokenizer
+    if decoder.mode != 'stock' and codec.get_model_type() == 'qwen3_tts_tokenizer_12hz':
+        codec.decode = bounded_codec(codec.decode,feedback)
+    return decoder
 
 
 def main():
@@ -163,9 +206,15 @@ def main():
         device_map='cuda:0', dtype=torch.bfloat16, attn_implementation='sdpa')
     ref, sr = sf.read(folder/'参考音色.wav', dtype='float32')
     prompt = model.create_voice_clone_prompt(ref_audio=(ref, sr), x_vector_only_mode=True)
-    size = max(1, min(32, int(os.environ.get('SHENGYING_BATCH_SIZE', '6'))))
+    size = max(1, min(16, int(os.environ.get('SHENGYING_BATCH_SIZE', '16'))))
     print('DEVICE',torch.cuda.get_device_name(0),flush=True)
-    synthesize(folder, jobs, model, prompt, torch, size)
+    feedback = GpuFeedback(torch.cuda)
+    engine = os.environ.get('SHENGYING_VOICE_ENGINE','graph').lower()
+    try:
+        decoder = accelerate(model, feedback, engine)
+        synthesize(folder, jobs, model, prompt, torch, size, feedback, decoder)
+    finally:
+        feedback.close()
 
 
 if __name__ == '__main__':
