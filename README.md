@@ -58,7 +58,7 @@ py -3.11 -X utf8 install.py
 ## 使用趣算云或其他 SSH 主机
 
 1. 如果只使用远程显卡，本机运行 `py -3.11 -X utf8 install.py --studio-only` 即可。已有用户也可以用这条命令补装 SSH 依赖。
-2. 准备一台支持 SSH 命令、SFTP、Python 3 和 NVIDIA 驱动的 Linux 实例。建议选 Python 3.11 或 3.12 并提供 venv。实例需要能访问 PyPI、PyTorch 下载站和 Hugging Face。缺少合适的 Python 时，部署程序会尝试用 uv 创建独立环境。
+2. 准备一台支持 SSH 命令、SFTP、Python 3 和 NVIDIA 驱动的 Linux 实例。建议选 Python 3.11 或 3.12 并提供 venv。趣算云镜像中的 `/data/miniconda/envs/torch` 可用时，程序会检测并复用兼容的 CUDA 版 PyTorch 和 torchaudio，其他依赖装到独立环境。此类镜像优先从清华 PyPI 镜像和魔搭下载依赖与模型，模型文件逐一校验 SHA-256。通用部署使用 PyPI、PyTorch 下载站和 Hugging Face，缺少合适的 Python 时会尝试 uv。
 3. 打开 **设置 → 算力 → 趣算云** 或 **通用 SSH**。粘贴连接命令，如 `ssh -p 2222 root@gpu.example.com`，填写 SSH 密码或选择私钥。点「连接并部署」，核对主机指纹。首次部署默认使用远端 `~/.shengying`。主目录可用空间低于 16 GB 时，程序会尝试使用空间更大的可写数据盘，通过 `~/.shengying/storage` 链接到安装目录。如果所选磁盘仍低于建议值，可以在提示中选择「继续部署」。测试配音下载校验成功后点「保存配置」。
 4. 点 **远程配音**。识别、翻译请求、对齐和导出由工作台执行。远端保留待配音的中文台词、时长、参考音色、逐句音频与运行日志，以便续做。请使用可信实例。SSH 配置由 Windows 当前账户加密保存。
 5. 看到「管理远程任务」后，可以只断开连接，远端通过 tmux 或独立后台进程继续合成。保持实例运行。断网时工作台会自动重连。退出后打开同一视频和选段，使用相同翻译配置，点「继续远程配音」。选择「停止远程任务」会请求停止合成并保留缓存，实例会继续计费。

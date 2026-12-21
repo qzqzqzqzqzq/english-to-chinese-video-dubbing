@@ -21,6 +21,7 @@ from compute_ui import ComputePage, RemoteRun
 from ui_kit import Button, Sheet
 import remote_config as cfg
 import remote_voice as rv
+import install
 from settings_ui import Settings
 import translator
 from video_voice import cached, clip
@@ -108,6 +109,29 @@ class RemoteTests(unittest.TestCase):
                 server.rpc.side_effect=[info,dict(status=status)]+([{}] if status=='new' else [])+[dict(status='done')]
                 self.assertEqual(rv.check(PROFILE,lambda msg:None,threading.Event(),
                                           lambda _:self.fail('unexpected prompt')),PROFILE)
+
+    def test_download_retry_and_verify(self):
+        data=b'pinned file'
+        name='speech_tokenizer/config.json'
+        path=self.root/name
+        with patch.object(install,'QWEN_FILES',{name:hashlib.sha256(data).hexdigest()}), \
+                patch.object(install.urllib.request,'urlopen') as fetch,redirect_stdout(io.StringIO()):
+            fetch.side_effect=[TimeoutError(),io.BytesIO(b'bad'),OSError(),io.BytesIO(data)]
+            install.cloud_model(self.root)
+            self.assertIn('hf-mirror.com',fetch.call_args.args[0])
+            self.assertEqual(path.read_bytes(),data)
+            install.cloud_model(self.root)
+            self.assertEqual(fetch.call_count,4)
+            path.unlink()
+            fetch.side_effect=lambda *a,**kw:io.BytesIO(b'bad')
+            with self.assertRaises(RuntimeError):
+                install.cloud_model(self.root)
+            self.assertFalse(path.exists())
+            self.assertFalse(list(self.root.rglob('*.part')))
+
+    def test_bootstrap_error(self):
+        with self.assertRaisesRegex(cfg.RemoteError,'uv'):
+            rv.describe(dict(status='error',stage='准备独立 Python 安装工具'))
 
     def test_lost_reply_and_resume(self):
         tasks={'已在本地':2,'第一句':1,'第二句':1}

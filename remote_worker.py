@@ -67,6 +67,8 @@ LOCK = ROOT / 'active.lock'
 LOG = BASE / 'worker.log'
 TEST_LINE = '你好，欢迎使用中文配音。'
 TEST_WAV = ROOT/'check'/(hashlib.sha256(TEST_LINE.encode()).hexdigest()[:24]+'.wav')
+IMAGE_PYTHON = Path('/data/miniconda/envs/torch/bin/python')
+MIRROR = 'https://pypi.tuna.tsinghua.edu.cn/simple'
 
 
 def digest(data):
@@ -130,6 +132,9 @@ def watch(args, stage, job, env=None):
             parts = line.split()
             if not parts:
                 continue
+            if parts[0]=='Verified' and len(parts)==2:
+                update(stage='已校验模型文件 · '+parts[1])
+                continue
             if not state().get('ref'):
                 continue
             if parts[0]=='SYNTH' and len(parts)==5:
@@ -164,35 +169,85 @@ def watch(args, stage, job, env=None):
         thread.join(timeout=2)
 
 
+def supports_venv(python):
+    if not python:
+        return False
+    try:
+        return sp.run([str(python),'-c','import sys,ensurepip,venv; '
+                       'sys.exit(not (3,11)<=sys.version_info[:2]<=(3,12))'],
+                      stderr=sp.DEVNULL,timeout=10).returncode==0
+    except (OSError,sp.TimeoutExpired):
+        return False
+
+
+def image_torch(python):
+    """Reuse only tested CUDA builds, with the matching audio extension."""
+    try:
+        result=sp.run([str(python),'-c',
+                       'import torch, torchaudio; '
+                       'print(torch.__version__ if torch.__version__==torchaudio.__version__ '
+                       'and torch.cuda.is_available() and torch.cuda.is_bf16_supported() else "")'],
+                      stdout=sp.PIPE,stderr=sp.DEVNULL,text=True,timeout=40)
+        version=result.stdout.strip()
+        if result.returncode==0 and version in ('2.10.0+cu128','2.11.0+cu128'):
+            return version
+    except (OSError,sp.TimeoutExpired):
+        pass
+    return None
+
+
+def install_packages(pip,args,stage,job):
+    if not IMAGE_PYTHON.is_file():
+        return watch(pip+args,stage,job)
+    try:
+        watch(pip+['--index-url',MIRROR,'--retries','2','--timeout','20']+args,stage,job)
+    except RuntimeError:
+        watch(pip+args,stage+' · 切换下载源',job)
+
+
 def prepare(job):
     if ready():
         return
+    shared = None
     if not (ENV/'bin/pip').exists():
-        python = next((shutil.which(n) for n in ('python3.11','python3.12','python3')
-                       if shutil.which(n) and sp.run([n,'-c',
-                         'import sys,ensurepip; assert (3,11)<=sys.version_info[:2]<=(3,12)'],
-                         stderr=sp.DEVNULL).returncode==0),None)
+        update(stage='检测云端 Python 和 CUDA 环境')
+        candidates = (IMAGE_PYTHON,shutil.which('python3.11'),
+                      shutil.which('python3.12'),shutil.which('python3'))
+        python = next((p for p in candidates if supports_venv(p)),None)
         if python:
-            watch([python,'-m','venv',ENV],'创建 Python 环境',job)
+            if python==IMAGE_PYTHON:
+                shared=image_torch(python)
+            flags=['--system-site-packages'] if shared else []
+            watch([python,'-m','venv',*flags,ENV],'创建 Python 环境',job)
         else:
             uv=shutil.which('uv')
             if not uv:
-                watch([sys.executable,'-m','pip','install','--target',ROOT/'tools',
-                       '--only-binary=:all:','uv'],'准备独立 Python 安装工具',job)
+                install_packages([sys.executable,'-m','pip','install'],
+                                 ['--target',ROOT/'tools','--only-binary=:all:','uv'],
+                                 '准备独立 Python 安装工具',job)
                 uv=ROOT/'tools/bin/uv'
             watch([uv,'venv','--python','3.11','--seed',ENV],'创建独立 Python 3.11 环境',job)
         (ROOT/'torch-ready').unlink(missing_ok=True)
+    elif IMAGE_PYTHON.is_file() and PYTHON.resolve()==IMAGE_PYTHON.resolve():
+        shared=image_torch(PYTHON)
     pip = [PYTHON,'-m','pip','install','--disable-pip-version-check','--progress-bar','off']
-    if not (ROOT/'torch-ready').exists():
+    requirements = CODE/'requirements-voice.txt'
+    if shared:
+        print('Using image PyTorch and torchaudio',shared,flush=True)
+        pins=re.sub(r'^(torch|torchaudio)==\S+',r'\1=='+shared,requirements.read_text(),flags=re.M)
+        requirements=ROOT/'runtime-requirements.txt'
+        write(requirements,pins.encode())
+    elif not (ROOT/'torch-ready').exists():
         watch(pip+['torch==2.11.0+cu128','torchaudio==2.11.0+cu128',
                    '--index-url','https://download.pytorch.org/whl/cu128'],'安装 CUDA 依赖',job)
         (ROOT/'torch-ready').touch()
-    watch(pip+['-r',CODE/'requirements-voice.txt'],'安装语音引擎',job)
+    install_packages(pip,['-r',requirements],'安装语音引擎',job)
     watch([PYTHON,'-c','import torch, qwen_tts; assert torch.cuda.is_available() and torch.cuda.is_bf16_supported()'],
           '检查 CUDA 和 BF16',job)
-    watch([PYTHON,'-c',
-           'from install import qwen_model; import sys; from pathlib import Path; '
-           'qwen_model(sys.executable, Path(sys.argv[1]))',MODEL],'下载并校验语音模型',job)
+    loader=('install.cloud_model(Path(sys.argv[1]))' if IMAGE_PYTHON.is_file()
+            else 'install.qwen_model(sys.executable, Path(sys.argv[1]))')
+    watch([PYTHON,'-c','import install,sys; from pathlib import Path; '+loader,MODEL],
+          '下载并校验语音模型',job)
     # No personal audio is needed for a deployment test.
     import math
     import array

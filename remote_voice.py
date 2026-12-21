@@ -184,6 +184,8 @@ def verify_sample(remote):
 def describe(result):
     stage = str(result.get('stage','等待远程任务'))[:60]
     if result['status']=='error':
+        if stage.startswith('准备独立 Python 安装工具'):
+            raise RemoteError('云端缺少可用的 Python 环境，下载 uv 失败。请检查软件源，或选用带 Python 3.11 / 3.12 和 venv 的镜像。')
         raise RemoteError(stage+'失败，详情见远端 ~/.shengying/worker.log')
     if result['status'] in ('interrupted','stopped','new'):
         raise RemoteError('远程任务已中断，请重新连接并继续。')

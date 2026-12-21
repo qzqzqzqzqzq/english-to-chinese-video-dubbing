@@ -1,5 +1,6 @@
 """Bootstrap the Windows studio without touching translation settings or user media."""
 import argparse
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -22,6 +23,64 @@ WEIGHTS = {
     QWEN / "model.safetensors": "180b3b10eb1c9f1b4db7806d5475bae3071c0243c299d49926bab1da3b6946f6",
     QWEN / "speech_tokenizer/model.safetensors": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
 }
+
+# The alternative download endpoint can point at a newer revision. Accept
+# only bytes from the same pinned snapshot used by qwen_model, including JSON.
+QWEN_FILES = {
+    "model.safetensors": WEIGHTS[QWEN/"model.safetensors"],
+    "config.json": "2e714c787c8edb98b05432685cddb634add2de4d4e645f653d68251ef72ba011",
+    "generation_config.json": "f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa",
+    "merges.txt": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+    "preprocessor_config.json": "efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119",
+    "tokenizer_config.json": "dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670",
+    "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+    "speech_tokenizer/config.json": "ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167",
+    "speech_tokenizer/model.safetensors": WEIGHTS[QWEN/"speech_tokenizer/model.safetensors"],
+    "speech_tokenizer/configuration.json": "6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd",
+    "speech_tokenizer/preprocessor_config.json": "fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb",
+}
+
+
+def cloud_model(folder):
+    """Download the same artifacts without requiring access to the Hub API."""
+    from concurrent.futures import ThreadPoolExecutor
+    from http.client import HTTPException
+    endpoints = ("https://www.modelscope.cn/models/Qwen/Qwen3-TTS-12Hz-0.6B-Base/resolve/master/",
+                 "https://hf-mirror.com/Qwen/Qwen3-TTS-12Hz-0.6B-Base/resolve/5d83992436eae1d760afd27aff78a71d676296fc/",
+                 "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/resolve/5d83992436eae1d760afd27aff78a71d676296fc/")
+
+    def fetch(name):
+        path = folder/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        if path.is_file():
+            with path.open('rb') as f:
+                if hashlib.file_digest(f,'sha256').hexdigest()==QWEN_FILES[name]:
+                    return
+        tmp = path.with_name(path.name+'.part')
+        # Retry transient timeouts locally before switching to a slower route.
+        for endpoint in (endpoints[0],)*2+endpoints:
+            try:
+                sha = hashlib.sha256()
+                with urllib.request.urlopen(endpoint+name,timeout=30) as src, tmp.open('wb') as dst:
+                    while chunk := src.read(1024*1024):
+                        sha.update(chunk)
+                        dst.write(chunk)
+                if sha.hexdigest()!=QWEN_FILES[name]:
+                    raise ValueError("SHA-256 mismatch")
+                tmp.replace(path)
+                print("Verified",name,flush=True)
+                return
+            except (OSError,ValueError,HTTPException) as exc:
+                if isinstance(exc,OSError) and exc.errno in (errno.EACCES,errno.ENOSPC,
+                                                           errno.EROFS,getattr(errno,'EDQUOT',122)):
+                    raise
+                print(name,type(exc).__name__,flush=True)
+            finally:
+                tmp.unlink(missing_ok=True)
+        raise RuntimeError("Unable to download and verify "+name)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(fetch,QWEN_FILES))
 
 
 def run(python, *args):
@@ -97,10 +156,7 @@ def qwen_model(python, folder, check=False):
         if path.is_relative_to(QWEN):
             WEIGHTS[folder/path.relative_to(QWEN)] = checksum
     model(python, "Qwen/Qwen3-TTS-12Hz-0.6B-Base", "5d83992436eae1d760afd27aff78a71d676296fc",
-          folder, ["model.safetensors", "config.json", "generation_config.json", "merges.txt",
-                   "preprocessor_config.json", "tokenizer_config.json", "vocab.json",
-                   "speech_tokenizer/config.json", "speech_tokenizer/model.safetensors",
-                   "speech_tokenizer/configuration.json", "speech_tokenizer/preprocessor_config.json"],check)
+          folder, list(QWEN_FILES),check)
 
 
 def main():
