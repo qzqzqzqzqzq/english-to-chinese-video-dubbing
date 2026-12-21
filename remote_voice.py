@@ -137,14 +137,12 @@ class Connection:
             watchdog.cancel()
 
 
-def check(profile,report,stop):
+def check(profile,report,stop,confirm_space=None):
     report('连接主机 · 检查显卡')
     try:
         with Connection(profile) as remote:
             info = remote.rpc('probe')
             cfg = replace(profile,gpu=info['gpu'],memory=info['memory'])
-            if not info['ready'] and info['space']<16:
-                raise RemoteError('主目录可用空间不足 16 GB，请先扩容或释放空间。')
             # A synthetic reference is generated on the server for the smoke test.
             job = hashlib.sha256(('setup-'+remote.code).encode()).hexdigest()
             status = remote.rpc('poll',job=job)
@@ -152,6 +150,13 @@ def check(profile,report,stop):
                 verify_sample(remote)
                 return cfg
             if status['status'] not in ('starting','running'):
+                if status['status']=='busy':
+                    describe(status)
+                if info['space']<16 and (confirm_space is None or not confirm_space(info)):
+                    return None
+                if stop.is_set():
+                    return None
+                report('正在部署到 '+info['directory'])
                 remote.rpc('start',job=job,ref='',lines=[])
             while not stop.wait(1):
                 result = remote.rpc('poll',job=job)

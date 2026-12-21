@@ -10,20 +10,63 @@ import shutil
 import signal
 import subprocess as sp
 import sys
+import tempfile
 import time
 import wave
 
 CODE = Path(__file__).resolve().parent
-ROOT = CODE.parent
+BASE = CODE.parent
+os.umask(0o077)
+
+
+def storage(base, candidates):
+    """Keep existing deployments stable across reconnects and code upgrades."""
+    link = base/'storage'
+    if link.is_symlink():
+        return link.resolve()
+    if any((base/name).exists() for name in ('env','model','state.json','audio')):
+        return base
+    available = shutil.disk_usage(base).free
+    if available >= 16*2**30:
+        return base
+    options = []
+    for parent in candidates:
+        try:
+            if not parent.is_dir() or not os.access(parent,os.W_OK | os.X_OK):
+                continue
+            if os.statvfs(parent).f_flag & getattr(os,'ST_NOEXEC',8):
+                continue
+            free = shutil.disk_usage(parent).free
+            if free > available and parent.stat().st_dev != base.stat().st_dev:
+                options.append((free,parent))
+        except OSError:
+            continue
+    for _,parent in sorted(options,key=lambda item:item[0],reverse=True):
+        try:
+            folder = Path(tempfile.mkdtemp(prefix='.shengying-',dir=parent))
+            try:
+                link.symlink_to(folder,target_is_directory=True)
+            except OSError:
+                folder.rmdir()
+                if link.is_symlink():
+                    return link.resolve()
+                continue
+            return folder
+        except OSError:
+            continue
+    return base
+
+
+ROOT = storage(BASE,(Path('/data/coding'),Path('/data'),Path('/workspace'),
+                     Path.home()/'autodl-tmp')) if __name__=='__main__' else BASE
 ENV = ROOT / 'env'
 PYTHON = ENV / 'bin/python'
 MODEL = ROOT / 'model'
 STATE = ROOT / 'state.json'
 LOCK = ROOT / 'active.lock'
-LOG = ROOT / 'worker.log'
+LOG = BASE / 'worker.log'
 TEST_LINE = '你好，欢迎使用中文配音。'
 TEST_WAV = ROOT/'check'/(hashlib.sha256(TEST_LINE.encode()).hexdigest()[:24]+'.wav')
-os.umask(0o077)
 
 
 def digest(data):
@@ -59,13 +102,15 @@ def lock():
 def probe():
     if sys.platform != 'linux':
         return dict(error='请使用 Linux GPU 实例')
+    if not ROOT.is_dir():
+        return dict(error='云端安装目录不可用，请检查数据盘挂载。')
     result = sp.run(['nvidia-smi','--query-gpu=name,memory.total','--format=csv,noheader,nounits'],
                     stdout=sp.PIPE,timeout=10,text=True)
     if result.returncode or not result.stdout.strip():
         return dict(error='未找到 NVIDIA 显卡，请检查实例状态与驱动')
     name,mb = result.stdout.splitlines()[0].rsplit(',',1)
-    return dict(gpu=name.strip(),memory=int(mb),space=shutil.disk_usage(ROOT).free//2**30,
-                ready=ready())
+    return dict(gpu=name.strip(),memory=int(mb),space=shutil.disk_usage(ROOT).free/2**30,
+                directory=str(ROOT),ready=ready())
 
 
 def ready():
@@ -172,6 +217,11 @@ def work(job):
         return
     try:
         update(status='running',stage='准备环境')
+        scratch = ROOT/'tmp'
+        scratch.mkdir(exist_ok=True)
+        os.environ.update(TMPDIR=str(scratch),PIP_NO_CACHE_DIR='1',
+                          UV_CACHE_DIR=str(ROOT/'uv-cache'),UV_PYTHON_INSTALL_DIR=str(ROOT/'python'),
+                          HF_HOME=str(ROOT/'huggingface'),XDG_CACHE_HOME=str(ROOT/'cache'))
         prepare(job)
         if state()['ref']:
             env = dict(os.environ,SHENGYING_MODEL=str(MODEL),PYTHONUTF8='1')

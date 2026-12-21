@@ -60,7 +60,8 @@ Generate the lesson shown above using an installed Windows English (United State
 ## Using FunHPC or an SSH server
 
 1. For remote synthesis only, run `py -3.11 -X utf8 install.py --studio-only` on Windows. Existing installs can use the same command to add the SSH dependency.
-2. Choose a Linux GPU instance with SSH command access, SFTP, Python 3 and an NVIDIA driver. Allow at least 16 GB in the home directory and access to PyPI, PyTorch downloads and Hugging Face. Python 3.11 or 3.12 with venv is preferred. The installer can also try uv to provision Python.
+2. Choose a Linux GPU instance with SSH command access, SFTP, Python 3, an NVIDIA driver and access to PyPI, PyTorch downloads and Hugging Face. Python 3.11 or 3.12 with venv is preferred. The installer can also try uv to provision Python.
+   On first deployment, if the home volume has less than 16 GB free, the installer looks for a writable data volume with more space and links the installation directory at `~/.shengying/storage`. If the selected volume still has less than 16 GB free, select **继续部署** to proceed anyway.
 3. Go to **Settings → Compute (设置 → 算力)**. Select **趣算云** or **通用 SSH**. Paste a command such as `ssh -p 2222 root@gpu.example.com` and enter the SSH password or choose a private key. Click **连接并部署**, check the host fingerprint and save after the test audio downloads successfully.
 4. Select **远程配音**. The server caches Mandarin lines, timing, a short voice reference, generated clips and logs in `~/.shengying`. Choose a trusted instance. Windows encrypts the connection profile for the current user.
 5. Once **管理远程任务** appears, you can disconnect and leave synthesis running via tmux or a detached process. Keep the instance running. The app reconnects after network outages. After exiting, reopen the same video and range with the same translation settings and select **继续远程配音**. Stopping the worker keeps completed clips and leaves the instance running.

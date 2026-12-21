@@ -313,11 +313,22 @@ class ComputePage(QWidget):
         self.status.setText('正在建立 SSH 连接…')
         msgs=self.messages
         stop=self.stop
+        def confirm_space(info):
+            answer=queue.Queue()
+            msgs.put(('space',(info,answer)))
+            while not stop.is_set():
+                try:
+                    return answer.get(timeout=.2)
+                except queue.Empty:
+                    continue
+            return False
+
         def work():
             try:
                 cfg=replace(profile,fingerprint=pin or profile.fingerprint)
-                result=remote_voice.check(cfg,lambda msg:msgs.put(('update',msg)),stop)
+                result=remote_voice.check(cfg,lambda msg:msgs.put(('update',msg)),stop,confirm_space)
                 if result:msgs.put(('ready',result))
+                elif not stop.is_set():msgs.put(('cancel','已取消部署'))
             except remote_voice.Fingerprint as exc:
                 msgs.put(('pin',str(exc)))
             except config.RemoteError as exc:
@@ -329,11 +340,41 @@ class ComputePage(QWidget):
         threading.Thread(target=work,daemon=True).start()
         self.timer.start()
 
+    def confirmSpace(self,info):
+        dlg=Sheet(self.window())
+        dlg.title('云端磁盘空间偏少')
+        dlg.setFixedWidth(490)
+        space=caption(f"可用 {info['space']:.2f} GB    ·    建议预留 16 GB")
+        space.setStyleSheet('color:#ffcf8e;font-size:16px')
+        dlg.v.addWidget(space)
+        path=caption('安装目录  '+info['directory'],True)
+        path.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        path.setWordWrap(True)
+        dlg.v.addWidget(path)
+        note=caption('可以继续部署。如果下载模型或安装依赖时磁盘写满，部署会中断。')
+        note.setWordWrap(True)
+        dlg.v.addWidget(note)
+        h=row(dlg.v)
+        h.addStretch()
+        cancel=Button('取消')
+        cancel.clicked.connect(dlg.reject)
+        h.addWidget(cancel)
+        proceed=Button('继续部署','save')
+        proceed.clicked.connect(dlg.accept)
+        h.addWidget(proceed)
+        accepted=bool(dlg.exec())
+        dlg.deleteLater()
+        return accepted
+
     def poll(self):
         while not self.messages.empty():
             kind,value=self.messages.get()
             if kind=='update':
                 self.status.setText(value+'…')
+                continue
+            if kind=='space':
+                info,answer=value
+                answer.put(self.confirmSpace(info))
                 continue
             self.timer.stop()
             self.busy(False)

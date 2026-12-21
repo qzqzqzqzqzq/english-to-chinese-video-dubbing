@@ -7,16 +7,18 @@ import hashlib
 import io
 import os
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 import soundfile as sf
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 
-from compute_ui import RemoteRun
+from compute_ui import ComputePage, RemoteRun
+from ui_kit import Button, Sheet
 import remote_config as cfg
 import remote_voice as rv
 from settings_ui import Settings
@@ -54,6 +56,58 @@ class RemoteTests(unittest.TestCase):
         PROFILE.save()
         self.assertNotIn(PROFILE.secret.encode(),cfg.PROFILE.read_bytes())
         self.assertEqual(cfg.load(),PROFILE)
+
+    def test_storage_warning(self):
+        app=QApplication.instance() or QApplication([])
+        info=dict(gpu=PROFILE.gpu,memory=PROFILE.memory,space=5.25,
+                  ready=False,directory='/data/.shengying-test')
+        for accept in (False,True):
+            page=ComputePage()
+            page.verified=PROFILE
+            page.modes.g.button(1).click()
+            page.command.setText(PROFILE.command)
+            page.secret.setText(PROFILE.secret)
+            clicked=[]
+            def decide():
+                dlg=app.activeModalWidget()
+                if isinstance(dlg,Sheet):
+                    label='继续部署' if accept else '取消'
+                    for button in dlg.findChildren(Button):
+                        if button.text()==label:
+                            clicked.append(label)
+                            button.click()
+                            return
+                    dlg.reject()
+            timer=QTimer(interval=25)
+            timer.timeout.connect(decide)
+            with patch.object(rv,'Connection') as connection,patch.object(rv,'verify_sample') as verify:
+                server=connection.return_value.__enter__.return_value
+                server.code='test'
+                server.rpc.side_effect=[info,dict(status='new'),{},dict(status='done')]
+                timer.start()
+                page.check.click()
+                for _ in range(100):
+                    QTest.qWait(30)
+                    if not page.running:
+                        break
+                timer.stop()
+                page.shutdown()
+                self.assertFalse(page.running)
+                self.assertEqual(len(clicked),1)
+                self.assertEqual(sum(c.args[0]=='start' for c in server.rpc.call_args_list),int(accept))
+                self.assertEqual(verify.call_count,int(accept))
+                self.assertIn('环境就绪' if accept else '已取消',page.status.text())
+
+    def test_storage_skip_warning(self):
+        for space,ready,status in [(16,False,'new'),(2,True,'done'),(3,False,'running')]:
+            with patch.object(rv,'Connection') as connection,patch.object(rv,'verify_sample'):
+                server=connection.return_value.__enter__.return_value
+                server.code='test'
+                info=dict(gpu=PROFILE.gpu,memory=PROFILE.memory,space=space,
+                          ready=ready,directory='/home/test')
+                server.rpc.side_effect=[info,dict(status=status)]+([{}] if status=='new' else [])+[dict(status='done')]
+                self.assertEqual(rv.check(PROFILE,lambda msg:None,threading.Event(),
+                                          lambda _:self.fail('unexpected prompt')),PROFILE)
 
     def test_lost_reply_and_resume(self):
         tasks={'已在本地':2,'第一句':1,'第二句':1}
