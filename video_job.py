@@ -52,7 +52,7 @@ def subtitles(dest):
     save_text(dest/'中文.srt','\n\n'.join('\n'.join(b.splitlines()[:3]) for b in blocks)+'\n')
 
 
-def synthesize(rows,x,cache,dest,progress):
+def synthesize(rows,x,cache,dest,progress,remote=False):
     todo={r['zh'].strip():r['end']-r['start'] for r in rows if re.search(r'\w',r['zh'])}
     if not todo:raise ValueError('没有可以合成的台词')
     first=max(rows[:50],key=lambda r:min(6,r['end']-r['start']))
@@ -84,7 +84,17 @@ def synthesize(rows,x,cache,dest,progress):
         elif batch and i<n:
             detail+=f'   ·   {batch} 句并行' if batch>1 else '   ·   单句'
         progress('voice',i,n,detail,fraction)
-    if any(not cached(clip(voice,z)) for z in todo):
+    remote_job=None
+    if remote:
+        import remote_config
+        import remote_voice
+        profile=remote_config.load()
+        if profile.mode=='local' or remote!=profile.fingerprint:
+            raise ValueError('算力配置已改变，请重新开始任务。')
+        control=Path(os.environ['SHENGYING_RETRY_DIR'])
+        (dest/'remote.pending').touch()
+        remote_job=remote_voice.synthesize(voice,todo,progress,profile,control)
+    elif any(not cached(clip(voice,z)) for z in todo):
         for attempt in range(3):
             try:
                 run([root/'.dub/lab/env/Scripts/python.exe','-X','utf8','-u',root/'video_voice.py',voice],phase)
@@ -100,6 +110,39 @@ def synthesize(rows,x,cache,dest,progress):
     dub.render(rows,x,dest,cache,False,progress=align,
                read_voice=lambda z,*args:sf.read(clip(voice,z),dtype='float32')[0])
     subtitles(dest)
+    if remote:
+        return profile,remote_job,control
+
+
+def finish_remote(session,progress):
+    import remote_config
+    import remote_voice
+    profile,job,control=session
+    authorization=control/'power.dpapi'
+    if not authorization.is_file():return
+    message='未执行关机，请检查趣算云实例状态'
+    try:
+        auth=remote_config.secure_read(authorization)
+        authorization.unlink()
+        if job and profile.mode=='funhpc' and auth.get('fingerprint')==profile.fingerprint:
+            report=lambda detail:progress('align',1,1,detail)
+            message=remote_voice.release(profile,job,auth,report)
+        else:
+            message='未执行关机，请在趣算云检查实例'
+    except remote_config.RemoteError as exc:
+        message=str(exc)
+    except Exception:
+        message='关机状态待确认，请在趣算云控制台检查'
+    print('POWER',message,flush=True)
+
+
+def check_remote_output(dest,rows):
+    from caption_layout import read_cues
+    count=sum(bool(re.search(r'\w',r['zh'])) for r in rows)
+    audio=sf.info(str(dest/'中文.wav'))
+    if (audio.samplerate!=24000 or not audio.frames or
+            any(len(read_cues(dest/name))!=count for name in ('中文.srt','双语.srt'))):
+        raise ValueError('本机配音或字幕不完整，已保留远程实例。')
 
 
 def encode(p,a,duration,mode,place,cache,dest,tmp,progress,layout=None):
@@ -182,6 +225,7 @@ def main(p,a,d,mode,place='bottom',options=None):
     if any(k in NAMES for k in items):steps['copy']=.15
     progress=Progress(steps)
     os.chdir(root/'.dub')
+    session=None
     if voice:
         progress('extract')
         raw=cache/'audio.pcm'
@@ -200,9 +244,12 @@ def main(p,a,d,mode,place='bottom',options=None):
             llm.batch(cfg,rows,cache,lambda j,n:progress('translate',j,n,f'{j} / {n} 段'))
             dub.write(doc,rows)
         rows=json.loads(doc.read_text('utf-8-sig'))
-        synthesize(rows,x,cache,dest,progress)
+        session=synthesize(rows,x,cache,dest,progress,(options or {}).get('remote'))
     if not current(dest,NAMES):raise ValueError('项目文件不完整，请检查保存目录。')
     if action=='generate':
+        if session:check_remote_output(dest,rows)
+        (dest/'remote.pending').unlink(missing_ok=True)
+        if session and options.get('power'):finish_remote(session,progress)
         print('SAVED',json.dumps({'generate':str(dest)},ensure_ascii=False),flush=True)
         return
 

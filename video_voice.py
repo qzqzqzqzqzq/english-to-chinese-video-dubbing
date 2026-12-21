@@ -202,7 +202,7 @@ def main():
     torch.manual_seed(911)
     torch.set_num_threads(4)
     model = Qwen3TTSModel.from_pretrained(
-        str(Path(__file__).resolve().parent/'.dub/lab/model'),
+        os.environ.get('SHENGYING_MODEL',str(Path(__file__).resolve().parent/'.dub/lab/model')),
         device_map='cuda:0', dtype=torch.bfloat16, attn_implementation='sdpa')
     ref, sr = sf.read(folder/'参考音色.wav', dtype='float32')
     prompt = model.create_voice_clone_prompt(ref_audio=(ref, sr), x_vector_only_mode=True)

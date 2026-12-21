@@ -8,6 +8,8 @@ from PySide6.QtMultimedia import QMediaPlayer,QAudioOutput,QVideoSink
 import av, numpy as np,imageio_ffmpeg
 import translator as llm
 from settings_ui import Settings
+from compute_ui import RemoteRun
+import remote_config
 from motion import MotionCard, preference
 from media_export import folders,project,current,NAMES,LABELS
 from task_ui import Track,Estimate,PHASES
@@ -261,6 +263,8 @@ class Studio(QWidget):
         self.resize(min(1230,screen.width()-48),min(810,screen.height()-38));self.setMinimumSize(910,616);self.setAcceptDrops(True)
         self.src=self.result=self.dest=None;self.busy=False;self.buffer=b'';self.pending=None;self.full=False
         self.projectDir=None;self.tag=None;self.estimate=Estimate();self.action='generate'
+        self.remoteRunning=False;self.disconnected=False;self.remotePending=False
+        self.compute=None;self.powerMessage=''
         self.assetTimer=QTimer(self);self.assetTimer.setSingleShot(True);self.assetTimer.setInterval(90)
         self.assetTimer.timeout.connect(self.refreshAssets)
         self.offset=self.length=self.startms=0;self.stopAt=None;self.dirty=False
@@ -275,7 +279,7 @@ class Studio(QWidget):
         self.filename=label(head,'视频配音','file',1)
         for title in self.titlebar.findChildren(QLabel):title.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.open=btn(head,'',self.reveal,'icon','open','输出文件夹');self.open.setEnabled(False)
-        self.settings=btn(head,'设置',self.configure,'','settings','翻译服务与动效')
+        self.settings=btn(head,'设置',self.configure,'','settings','翻译服务、动效与算力')
         self.add=btn(head,'导入视频',self.choose,'','add')
         head.addSpacing(5);label(head,'','sep').setFixedSize(1,19)
         chrome=row(head,False,4)
@@ -389,7 +393,7 @@ class Studio(QWidget):
         for control in [*self.findChildren(Button),self.zoomSlider]:
             control.installEventFilter(self.hoverHint)
         self.handles=ResizeHandles(self)
-        self.refresh_model();self.sync()
+        self.refreshCompute();self.refresh_model();self.sync()
     def resizeEvent(self,event):
         if hasattr(self,'footer'):
             self.hoverHint.dismiss()
@@ -616,6 +620,7 @@ class Studio(QWidget):
         self.filename.setToolTip(self.src.name)
         key=self.key()
         record=self.prefs.value(key,'') if restore else ''
+        pending=self.prefs.value('remote/'+key,'') if restore else ''
         if record:
             try:
                 start,end,mode,path,*savedPlace=json.loads(record)
@@ -626,6 +631,14 @@ class Studio(QWidget):
                     self.place.setVisible(mode!=2);self.align.parent().setVisible(mode!=2);self.align.button(savedPlace[0] if savedPlace else int('_顶部' in path)).setChecked(True)
                     if start or end<total:self.savedRange=(start,end);self.scope.button(1).setChecked(True);self.mode(1)
             except Exception:pass
+        if pending and self.compute and self.compute.mode!='local':
+            try:
+                a,b,part=json.loads(pending)
+                if 0<=a<b<=total:
+                    self.scope.button(int(part)).setChecked(True)
+                    self.mode(int(part))
+                    if part:self.cut(a,b,0)
+            except (ValueError,TypeError):pass
         if self.src==sample and self.src.parent==root and not self.result:
             files=list((root/'视频输出').glob('示例课件*/中文配音_中文字幕.mp4'))
             if files:self.result=files[0];self.length=total
@@ -681,12 +694,18 @@ class Studio(QWidget):
     def refresh_model(self):
         try:
             c=llm.load();self.tag=c.tag()
-            self.settings.setToolTip('翻译服务与动效   ·   '+c.model+'  ·  '+(c.effort or '默认'));return True
+            self.settings.setToolTip('翻译服务、动效与算力   ·   '+c.model+'  ·  '+(c.effort or '默认'));return True
         except llm.Error:
             self.tag=None;return False
 
     def scopeArgs(self):
         return self.wave.a/1000,(self.wave.b-self.wave.a)/1000 if self.wave.part else 0.
+
+    def refreshCompute(self):
+        try:self.compute=remote_config.load()
+        except remote_config.RemoteError:self.compute=None
+        self.settings.setText('设置' if not self.compute or self.compute.mode=='local'
+                              else self.compute.label+'  ·  设置')
 
     def refreshAssets(self):
         self.assetTimer.stop()
@@ -696,8 +715,11 @@ class Studio(QWidget):
         except OSError:
             dest=None
         ready=current(dest,NAMES)
+        self.remotePending=bool(self.compute and self.compute.mode!='local' and not ready and dest and
+                                (dest/'remote.pending').exists())
         self.projectDir=dest if ready else None
-        self.go.setText('导出' if ready else '生成配音')
+        self.go.setText('导出' if ready else '继续远程配音' if self.remotePending else
+                        '远程配音' if self.compute and self.compute.mode!='local' else '生成配音')
         self.go.setProperty('motion','export' if ready else 'voice')
         self.go.setIcon(icon('export' if ready else 'logo','#291e48'))
         self.go.setToolTip('导出视频、音频或字幕' if ready else '自动保存配音与字幕')
@@ -716,13 +738,16 @@ class Studio(QWidget):
         dlg=Settings(self)
         if self.busy:
             dlg.tabs.g.button(0).setEnabled(False)
+            dlg.tabs.g.button(2).setEnabled(False)
             dlg.changePage(1)
         self.sig.obscured=True;self.sig.syncTimer()
         try:ok=dlg.exec()
         finally:
             self.sig.obscured=False;self.sig.syncTimer()
             dlg.deleteLater()
-        if ok:self.sig.setEffect(preference(self.prefs))
+        if ok:
+            self.sig.setEffect(preference(self.prefs))
+            self.refreshCompute()
         valid=self.refresh_model();self.refreshAssets()
         return ok and valid
 
@@ -767,8 +792,41 @@ class Studio(QWidget):
         try:return Layout.parse(json.loads(self.prefs.value(self.captionKey(),'')))
         except (ValueError,TypeError,OverflowError):return None
 
+    def detachRemote(self):
+        self.disconnected=True
+        self.cancel=True
+        self.proc.kill()
+        self.proc.waitForFinished(2500)
+
+    def remoteChoice(self,closing=False):
+        from ui_kit import Sheet
+        dlg=Sheet(self)
+        dlg.setFixedWidth(516)
+        dlg.title('远程配音仍在运行')
+        text='断开后由服务器继续配音。重新打开相同视频和选段，即可同步结果。'
+        if self.options.get('power'):text+=' 断开会取消本次自动关机。'
+        note=QLabel(text);note.setWordWrap(True);dlg.v.addWidget(note)
+        line=row(dlg.v)
+        btn(line,'返回',dlg.reject)
+        line.addStretch()
+        btn(line,'停止远程任务',lambda:dlg.done(2),'danger')
+        btn(line,'断开并退出' if closing else '仅断开连接',dlg.accept,'save')
+        answer=dlg.exec()
+        dlg.deleteLater()
+        if not self.busy or not self.remoteRunning:return not self.busy
+        if answer==1:
+            self.detachRemote()
+            return not self.busy
+        if answer==2:
+            (Path(self.retryFolder.path())/'stop').touch()
+            self.status(self.bar.progress,'正在请求远程停止…')
+        return False
+
     def start(self):
         if self.busy:
+            if self.remoteRunning:
+                self.remoteChoice()
+                return
             if notify(self,'停止当前任务？','已完成的片段会保留，下次可从这里继续。','停止并保留进度') and self.busy:
                 self.cancel=True
                 pid=self.proc.processId()
@@ -783,6 +841,7 @@ class Studio(QWidget):
             return
         if not self.projectDir and not self.refresh_model() and not self.configure():return
         self.refreshAssets()
+        authorization=None
         if self.projectDir:
             default=self.prefs.value('exportFolder',str(root/'导出'))
             dlg=ExportSheet(self,default,self.subs.checkedId(),self.align.checkedId(),icon,self.savedLayout())
@@ -795,9 +854,30 @@ class Studio(QWidget):
             if layout:options['layout']=layout
         else:
             options=dict(action='generate')
-        self.launch(options)
+            if not self.compute:
+                notify(self,'需要重新连接','请在设置的算力页检查设备配置。')
+                return
+            if self.compute.mode!='local':
+                dlg=RemoteRun(self,self.compute,self.remotePending)
+                accepted=dlg.exec()
+                authorization=dlg.authorization() if accepted else None
+                dlg.deleteLater()
+                if not accepted:return
+                options.update(remote=self.compute.fingerprint,power=bool(authorization))
+        self.launch(options,authorization)
 
-    def launch(self,options):
+    def launch(self,options,authorization=None):
+        self.retryFolder=QTemporaryDir()
+        if options.get('remote'):
+            if not self.retryFolder.isValid():
+                notify(self,'无法启动','请检查本机临时目录权限。')
+                return
+            if authorization:
+                try:remote_config.secure_write(Path(self.retryFolder.path())/'power.dpapi',authorization)
+                except (llm.Error,OSError):
+                    notify(self,'无法启动','无法加密本次关机授权。')
+                    return
+        self.remoteRunning=False;self.disconnected=False;self.powerMessage=''
         self.action=options['action'];self.options=options
         self.startms=self.wave.a;self.endms=self.wave.b
         if self.after.isChecked():self.switch(False,self.startms)
@@ -806,7 +886,6 @@ class Studio(QWidget):
         self.resetRetry();self.estimate.reset();self.t=time.monotonic();self.timer.start()
         self.status(0,'准备配音' if self.action=='generate' else '准备导出');self.tick()
         self.proc=QProcess(self);self.proc.setProcessChannelMode(QProcess.MergedChannels)
-        self.retryFolder=QTemporaryDir()
         env=QProcessEnvironment.systemEnvironment()
         if self.retryFolder.isValid():env.insert('SHENGYING_RETRY_DIR',self.retryFolder.path())
         self.proc.setProcessEnvironment(env)
@@ -826,6 +905,17 @@ class Studio(QWidget):
             try:
                 if t.startswith('RETRY '):self.retryEvent(json.loads(t[6:]))
                 elif t.startswith('STEP '):self.step(json.loads(t[5:]))
+                elif t.startswith('REMOTE '):
+                    self.remoteRunning=t=='REMOTE running'
+                    if self.remoteRunning:
+                        self.prefs.setValue('remote/'+self.key(),json.dumps([self.startms,self.endms,self.wave.part]))
+                        self.prefs.sync()
+                        self.go.setText('管理远程任务')
+                        self.go.setToolTip('断开连接或停止远程配音')
+                    else:
+                        self.go.setText('停止处理')
+                        if t=='REMOTE stopped':self.cancel=True
+                elif t.startswith('POWER '):self.powerMessage=t[6:]
                 elif t.startswith('DEST '):self.dest=Path(t[5:]);self.open.setEnabled(True)
                 elif t.startswith('STAGING '):self.staged.append(Path(t[8:]))
                 elif t.startswith('SAVED '):self.saved={k:Path(v) for k,v in json.loads(t[6:]).items()}
@@ -845,10 +935,11 @@ class Studio(QWidget):
                     try:tmp.unlink(missing_ok=True)
                     except OSError:pass
         generated=self.action=='generate'
+        self.remoteRunning=False
         success=(current(self.saved.get('generate'),NAMES) if generated else
                  set(self.saved)==set(self.options['items']) and all(f.is_file() for f in self.saved.values()))
         if self.cancel:
-            self.status(0,'已停止')
+            self.status(0,'已断开 · 远程任务继续运行' if self.disconnected else '已停止')
         elif code or not success:
             title='配音失败' if generated else '导出失败'
             self.status(0,title);notify(self,title,self.err or '请查看'+Path(self.log.name).name)
@@ -864,8 +955,10 @@ class Studio(QWidget):
                 self.after.setText('配音' if generated else '成片')
                 self.after.setEnabled(True);self.player.pause();self.switch(True,self.offset)
             if generated:
+                self.prefs.remove('remote/'+self.key())
                 self.dest=self.saved['generate']
                 text='配音与字幕已保存'
+                if self.powerMessage:text+=' · '+self.powerMessage
             else:
                 self.dest=next(iter(self.saved.values())).parent
                 self.prefs.setValue('exportFolder',str(self.dest))
@@ -873,6 +966,10 @@ class Studio(QWidget):
             self.open.setEnabled(True)
             self.status(100,text)
     def closeEvent(self,e):
+        if self.busy and self.remoteRunning:
+            if not self.remoteChoice(True):
+                e.ignore()
+                return
         if self.busy:e.ignore();notify(self,'正在导出' if self.action=='export' else '正在配音','请先停止任务或最小化窗口。')
         else:self.dubPlayer.stop();self.player.stop()
 if __name__=='__main__':

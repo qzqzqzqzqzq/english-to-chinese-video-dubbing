@@ -9,3 +9,4 @@ ctranslate2==4.9.3
 huggingface-hub==2.8.0
 sherpa-onnx==2.0.4
 edge-tts==7.4.2
+paramiko==4.0.0

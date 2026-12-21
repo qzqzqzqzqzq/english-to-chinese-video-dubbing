@@ -13,7 +13,7 @@ Shengying is a Windows desktop app for dubbing English lectures, tutorials and t
 
 ## Quick start
 
-You need **Windows 10 or 11, 64-bit Python 3.11 and an NVIDIA GPU with CUDA and BF16 support** for video dubbing. The installer uses the CUDA 12.8 build of PyTorch. Bring an OpenAI-compatible translation endpoint, API key and model ID.
+You need **Windows 10 or 11 and 64-bit Python 3.11**. Speech synthesis can use a local or remote NVIDIA GPU with BF16 support. The installer uses the CUDA 12.8 build of PyTorch. Bring an OpenAI-compatible translation endpoint, API key and model ID.
 
 Run these commands in PowerShell. The first install creates two Python environments and downloads several gigabytes of model files.
 
@@ -57,6 +57,16 @@ Generate the lesson shown above using an installed Windows English (United State
 .\视频配音工作台.cmd ".dub\demo\Wave interference.mp4"
 ```
 
+## Using FunHPC or an SSH server
+
+1. For remote synthesis only, run `py -3.11 -X utf8 install.py --studio-only` on Windows. Existing installs can use the same command to add the SSH dependency.
+2. Choose a Linux GPU instance with SSH command access, SFTP, Python 3 and an NVIDIA driver. Allow at least 16 GB in the home directory and access to PyPI, PyTorch downloads and Hugging Face. Python 3.11 or 3.12 with venv is preferred. The installer can also try uv to provision Python.
+3. Go to **Settings → Compute (设置 → 算力)**. Select **趣算云** or **通用 SSH**. Paste a command such as `ssh -p 2222 root@gpu.example.com` and enter the SSH password or choose a private key. Click **连接并部署**, check the host fingerprint and save after the test audio downloads successfully.
+4. Select **远程配音**. The server caches Mandarin lines, timing, a short voice reference, generated clips and logs in `~/.shengying`. Choose a trusted instance. Windows encrypts the connection profile for the current user.
+5. Once **管理远程任务** appears, you can disconnect and leave synthesis running via tmux or a detached process. Keep the instance running. The app reconnects after network outages. After exiting, reopen the same video and range with the same translation settings and select **继续远程配音**. Stopping the worker keeps completed clips and leaves the instance running.
+
+**FunHPC automatic shutdown** is off by default and applies to one run. Enter the instance UUID and FunHPC account or token. Keep the app open until it checks the local results, instance identity, job and snapshot before requesting release of the whole instance. Other programs on that instance will stop. Snapshot storage can incur fees. Check billing in the console if you exit, cancel or see an authorization error. Generic SSH never powers off the machine.
+
 ## Working with long recordings
 
 - **Resume a job.** The app saves recognition results, translations and synthesized lines under `视频输出/`. Keep the source file, path, selection and model settings unchanged to reuse them after stopping.
@@ -70,7 +80,7 @@ Generate the lesson shown above using an installed Windows English (United State
 | --- | --- |
 | Transcription | faster-whisper runs locally on the CPU and returns word timestamps |
 | Translation | Your provider receives source text, segment IDs, durations and nearby text for context. The video and audio stay on the computer |
-| Voice synthesis | Qwen3-TTS 0.6B Base runs on the local GPU using a short speaker reference |
+| Voice synthesis | Qwen3-TTS 0.6B Base runs locally or on the selected remote GPU. Remote jobs send a short speaker reference, pending Mandarin lines and durations. The original video and translation key stay on the PC |
 | Timing and export | FFmpeg runs locally to change speech tempo, insert pauses, burn captions and encode video |
 
 Each job uses a single reference voice, so single-speaker recordings work best. Use media and voices you have permission to use. Windows DPAPI encrypts the saved API key for the current Windows account. Your provider may charge for test translations and normal jobs.
@@ -78,7 +88,7 @@ Each job uses a single reference voice, so single-speaker recordings work best. 
 ## Installation options and audio tools
 
 - `py -3.11 -X utf8 install.py --check` verifies the installed environments and model files offline.
-- `--studio-only` skips the GPU environment and Qwen weights. Use it for the UI, transcription and draft workflows. Video voice synthesis requires a full install.
+- `--studio-only` skips the local GPU environment and Qwen weights. Use it for remote synthesis, transcription and draft workflows.
 - `--kokoro` adds the offline Kokoro voices for the audio-only tools. Combine it with `--studio-only` for an audio-only installation.
 - Drop audio files onto **拖入音频-只生成讲稿.cmd** for a draft, **拖入音频-本地配音.cmd** for local Kokoro speech or **拖入音频-在线男声.cmd** for an online voice. The online voice option sends Mandarin text to Microsoft's speech service.
 

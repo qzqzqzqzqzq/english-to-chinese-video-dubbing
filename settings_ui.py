@@ -2,6 +2,8 @@ import sys,threading,queue
 from PySide6.QtCore import Qt,QTimer,QSettings
 from PySide6.QtWidgets import (QApplication,QWidget,QStackedWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QLabel,QComboBox)
 import translator as tr
+import remote_config
+from compute_ui import ComputePage
 from ui_kit import Sheet,Button,Segments,app_identity
 from motion import MotionCard, STAGES, EFFECT_KEY, EFFECTS, preference
 from PySide6.QtGui import QIcon,QIntValidator
@@ -26,8 +28,8 @@ class Settings(Sheet):
         try:c=tr.load()
         except tr.Error:c=tr.Config()
         self.v.setSpacing(11);self.title("设置")
-        self.tabs=Segments(['翻译服务','动效'],self.changePage)
-        self.tabs.setFixedWidth(232)
+        self.tabs=Segments(['翻译服务','动效','算力'],self.changePage)
+        self.tabs.setFixedWidth(311)
         header=self.v.itemAt(0).widget().layout()
         header.insertWidget(1,self.tabs)
         header.insertStretch(2,1)
@@ -75,6 +77,8 @@ class Settings(Sheet):
         self.status.setMinimumHeight(42);self.status.setStyleSheet('color:#c3b9e7;background:#262438;padding:9px;border-radius:6px')
         self.originalConfig=self.config()
         self.setupMotion()
+        self.compute=ComputePage()
+        self.pages.addWidget(self.compute)
         h=QHBoxLayout();self.v.addLayout(h)
         self.test=button(h,'测试翻译',lambda:self.send(False))
         self.cycleButton=button(h,'暂停轮播',self.toggleCycle)
@@ -82,6 +86,7 @@ class Settings(Sheet):
         h.addStretch()
         button(h,'取消',self.reject);self.save=button(h,'保存配置',self.commit);self.save.setObjectName('save')
         self.q=queue.Queue();self.timer=QTimer(self);self.timer.timeout.connect(self.poll)
+        self.compute.busyChanged.connect(self.busy)
     def setupMotion(self):
         page=QWidget()
         self.pages.addWidget(page)
@@ -133,6 +138,7 @@ class Settings(Sheet):
 
     def hideEvent(self,event):
         self.cycle.stop()
+        self.compute.shutdown()
         super().hideEvent(event)
 
     def reveal(self):
@@ -143,20 +149,34 @@ class Settings(Sheet):
         value,valid=self.batch_chars.validator().locale().toInt(self.batch_chars.currentText().strip())
         return tr.Config(self.url.text().strip(),self.key.text().strip(),self.model.currentText().strip(),self.effort.currentData(),['responses','chat'][self.api.currentIndex()],value if valid else 0)
     def commit(self):
+        if self.compute.running:return
+        try:
+            compute=self.compute.validate()
+        except remote_config.RemoteError as exc:
+            self.changePage(2)
+            self.compute.status.setText(str(exc))
+            return
         effect=EFFECTS[self.effects.g.checkedId()]
         config=self.config()
         # An appearance-only edit must work before the first service is configured.
-        if config!=self.originalConfig or (self.pages.currentIndex()==0 and effect==self.initialEffect):
+        if config!=self.originalConfig or (self.pages.currentIndex()==0 and effect==self.initialEffect and compute==self.compute.original):
             try:config.save()
             except (tr.Error,OSError) as e:
                 self.changePage(0)
                 self.status.setText(str(e))
+                return
+        if compute!=self.compute.original:
+            try:compute.save()
+            except (tr.Error,OSError,remote_config.RemoteError):
+                self.changePage(2)
+                self.compute.status.setText('无法保存算力配置，请检查 Windows 用户权限。')
                 return
         if effect!=self.initialEffect:
             self.prefs.setValue(EFFECT_KEY,effect)
             self.prefs.sync()
         self.accept()
     def busy(self,b):
+        self.tabs.setEnabled(not b)
         for w in [self.url,self.key,self.model,self.api,self.effort,self.batch_chars,self.save,self.test,self.refresh]:w.setEnabled(not b)
     def send(self,listing):
         c=self.config()

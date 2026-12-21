@@ -92,6 +92,17 @@ def audio_model(check):
     print("Verified Kokoro layout")
 
 
+def qwen_model(python, folder, check=False):
+    for path,checksum in list(WEIGHTS.items()):
+        if path.is_relative_to(QWEN):
+            WEIGHTS[folder/path.relative_to(QWEN)] = checksum
+    model(python, "Qwen/Qwen3-TTS-12Hz-0.6B-Base", "5d83992436eae1d760afd27aff78a71d676296fc",
+          folder, ["model.safetensors", "config.json", "generation_config.json", "merges.txt",
+                   "preprocessor_config.json", "tokenizer_config.json", "vocab.json",
+                   "speech_tokenizer/config.json", "speech_tokenizer/model.safetensors",
+                   "speech_tokenizer/configuration.json", "speech_tokenizer/preprocessor_config.json"],check)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--studio-only", action="store_true", help="Skip GPU packages and Qwen weights")
@@ -101,7 +112,7 @@ def main():
     if os.name != "nt" or sys.version_info[:2] != (3, 11) or sys.maxsize < 2**32:
         raise SystemExit("Run this script with 64-bit Python 3.11 on Windows.")
     python = environment(ASR, "requirements.txt", args.check)
-    run(python, "-c", "import av, imageio_ffmpeg, soundfile, faster_whisper, PySide6.QtMultimedia")
+    run(python, "-c", "import av, imageio_ffmpeg, soundfile, faster_whisper, PySide6.QtMultimedia, paramiko")
     model(python, "Systran/faster-whisper-base.en", "3d3d5dee26484f91867d81cb899cfcf72b96be6c",
           DATA, ["model.bin", "config.json", "tokenizer.json", "vocabulary.txt"], args.check)
     if args.kokoro:
@@ -111,12 +122,7 @@ def main():
         run(voice, "-c", "import torch, torchaudio, qwen_tts; "
             "print(torch.cuda.get_device_name(0) if torch.cuda.is_available() "
             "else 'CUDA unavailable. Video synthesis needs an NVIDIA GPU and driver.')")
-        model(python, "Qwen/Qwen3-TTS-12Hz-0.6B-Base", "5d83992436eae1d760afd27aff78a71d676296fc",
-              QWEN, ["model.safetensors", "config.json", "generation_config.json", "merges.txt",
-                     "preprocessor_config.json", "tokenizer_config.json", "vocab.json",
-                     "speech_tokenizer/config.json", "speech_tokenizer/model.safetensors",
-                     "speech_tokenizer/configuration.json", "speech_tokenizer/preprocessor_config.json"],
-              args.check)
+        qwen_model(python, QWEN, args.check)
     print("Ready. Launch 视频配音工作台.cmd")
 
 
