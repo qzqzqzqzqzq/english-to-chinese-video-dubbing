@@ -151,20 +151,23 @@ def encode(p,a,duration,mode,place,cache,dest,tmp,progress,layout=None):
     extra=[]
     layer=None
     layer_weight=0
-    if mode!='off' and layout is not None:
+    if layout is not None:
         from caption_layout import Layout,read_cues,still_args,write_layer
         from PySide6.QtGui import QImage
         layout=Layout.parse(layout)
-        cues=read_cues(dest/('双语.srt' if mode=='both' else '中文.srt'))
         first=QImage.fromData(dub.cmd(*still_args(p,a)))
         if first.isNull():raise ValueError('无法读取视频画面尺寸')
         geo=layout.geometry(first.width(),first.height())
-        layer=temporary(tmp.with_suffix('.mkv'))
-        print('STAGING',layer,flush=True)
-        layer_weight=.04
-        def preparing(i,n):
-            progress('encode',i*layer_weight,n,f'字幕排版  {i} / {n}')
-        extra=['-i',layer,'-filter_complex',geo.filters(),'-map','[out]','-map','1:a:0']
+        if mode=='off':
+            vf=geo.video_filter()
+        else:
+            cues=read_cues(dest/('双语.srt' if mode=='both' else '中文.srt'))
+            layer=temporary(tmp.with_suffix('.mkv'))
+            print('STAGING',layer,flush=True)
+            layer_weight=.04
+            def preparing(i,n):
+                progress('encode',i*layer_weight,n,f'字幕排版  {i} / {n}')
+            extra=['-i',layer,'-filter_complex',geo.filters(),'-map','[out]','-map','1:a:0']
     elif mode!='off':
         sub=dest/('双语.srt' if mode=='both' else '中文.srt')
         (cache/'captions.srt').write_bytes(sub.read_bytes())
@@ -292,6 +295,9 @@ if __name__=='__main__':
     try:
         main(Path(sys.argv[1]).resolve(),float(sys.argv[2]),float(sys.argv[3]),sys.argv[4],
              sys.argv[5] if len(sys.argv)>5 else 'bottom',json.loads(sys.argv[6]) if len(sys.argv)>6 else None)
+    except llm.Error as e:
+        print('TRANSLATION_ERROR',str(e).replace('\n',' '),flush=True)
+        sys.exit(1)
     except Exception as e:
         traceback.print_exc()
         print('ERROR',str(e).replace('\n',' '),flush=True)

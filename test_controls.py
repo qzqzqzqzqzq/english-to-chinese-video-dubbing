@@ -1,12 +1,12 @@
 """Interface checks with fake credentials and simulated service failures."""
 import contextlib,io,json,os,tempfile,threading,time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 import translator as tr
 from studio import Studio,QApplication,QSettings,Qt,QTemporaryDir,style
 from PySide6.QtTest import QTest
 from PySide6.QtGui import QEnterEvent
-from PySide6.QtCore import QEvent,QPointF
+from PySide6.QtCore import QEvent,QPointF,QTimer
 from ui_kit import Notice
 from settings_ui import Settings
 from export_ui import ExportSheet
@@ -100,7 +100,31 @@ def check():
         notice=Notice(w,'停止当前任务？','已完成的片段会保留，下次可从这里继续。','停止并保留进度')
         notice.setAttribute(Qt.WA_DontShowOnScreen);notice.show();QTest.qWait(100)
         notice.keep.click();assert notice.result()==0
-        w.controls(False);w.close()
+        opened=[]
+        class FailedTranslation(Notice):
+            def __init__(self,*args):
+                super().__init__(*args)
+                self.setAttribute(Qt.WA_DontShowOnScreen)
+                opened.append((self.windowTitle(),self.ok.text(),args[2]))
+                QTimer.singleShot(50,self.ok.click)
+        class TranslationSettings(Settings):
+            def __init__(self,*args):
+                super().__init__(*args)
+                self.setAttribute(Qt.WA_DontShowOnScreen)
+                opened.append(self.pages.currentIndex())
+                QTimer.singleShot(50,self.reject)
+        w.proc=Mock()
+        w.proc.readAllStandardOutput.return_value='TRANSLATION_ERROR 翻译服务 · Responses · HTTP 403 账户余额不足\n'.encode()
+        w.buffer=b''
+        w.action='generate'
+        w.log=io.StringIO()
+        w.cancel=False
+        w.saved={}
+        with patch('ui_kit.Notice',FailedTranslation),patch('studio.Settings',TranslationSettings):
+            w.finish(1)
+        assert opened==[('翻译失败','翻译设置','翻译服务 · Responses · HTTP 403 账户余额不足'),0]
+        assert not w.busy and w.state.text()=='翻译失败'
+        w.close()
         c=tr.Config('https://example.invalid','test','fake')
         messages=io.StringIO()
         def trigger(state,attempt,done,total,reason='',delay=0,token='',**metadata):

@@ -70,9 +70,9 @@ class ExportSheet(Sheet):
         videoRow=QHBoxLayout(self.video)
         videoRow.setContentsMargins(0,0,10,0)
         videoRow.addStretch()
-        self.layoutButton=Button('字幕布局')
+        self.layoutButton=Button('编辑布局')
         self.layoutButton.setFixedHeight(34)
-        self.layoutButton.setToolTip('预览字幕位置，或在画面下方留空')
+        self.layoutButton.setToolTip('调整画面大小和位置' if mode==2 else '独立移动和缩放画面、字幕')
         self.layoutButton.clicked.connect(self.editLayout)
         videoRow.addWidget(self.layoutButton)
         self.v.addWidget(self.video)
@@ -105,22 +105,21 @@ class ExportSheet(Sheet):
 
     def description(self):
         text='中文配音  ·  '+['中文字幕','双语字幕','无字幕'][self.mode]
-        if self.mode==2:return text
         if self.captionLayout and self.captionLayout!=Layout.preset(self.mode,self.place):
-            gap=self.captionLayout.gap
-            return text+('  ·  留空 '+str(gap)+'%' if gap else '  ·  自定义')
+            return text+'  ·  自定义'
+        if self.mode==2:return text
         return text+'  ·  '+['底部','顶部'][self.place]
 
     def editLayout(self):
         studio=self.parentWidget()
         try:
-            cues=read_cues(studio.projectDir/('双语.srt' if self.mode else '中文.srt'))
+            cues=[] if self.mode==2 else read_cues(studio.projectDir/('双语.srt' if self.mode else '中文.srt'))
         except (OSError,ValueError):
             notify(self,'无法预览字幕','请检查当前项目的字幕文件。')
             return
         start=studio.wave.a
         dlg=CaptionSheet(self,studio.src,cues,start,studio.absolute()-start,
-                         self.mode,self.place,self.captionLayout,studio.wave.part)
+                         self.mode,self.place,self.captionLayout,studio.wave.part,studio.wave.b-start)
         if dlg.exec():
             # Explicitly applying the preview also applies its renderer at preset coordinates.
             self.captionLayout=dlg.value
@@ -130,7 +129,7 @@ class ExportSheet(Sheet):
         dlg.deleteLater()
 
     def layoutOptions(self):
-        if self.video.isChecked() and self.mode!=2 and self.captionLayout:
+        if self.video.isChecked() and self.captionLayout:
             return asdict(self.captionLayout)
         return None
 
@@ -151,7 +150,7 @@ class ExportSheet(Sheet):
         return items
 
     def updateSelection(self):
-        self.layoutButton.setVisible(self.video.isChecked() and self.mode!=2)
+        self.layoutButton.setVisible(self.video.isChecked())
         count=len(self.items())
         self.ok.setEnabled(bool(count))
         self.ok.setText(f'导出 {count} 项' if count>1 else '导出')

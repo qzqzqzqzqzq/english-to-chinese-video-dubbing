@@ -1,5 +1,6 @@
 """Exercise layout editing and render short MP4s without dubbing or API access."""
 import json
+from dataclasses import asdict
 import os
 from pathlib import Path
 import tempfile
@@ -75,7 +76,7 @@ def edit_checks(root,src):
         def __init__(self,*args):
             super().__init__(*args)
             self.setAttribute(Qt.WA_DontShowOnScreen)
-            QTimer.singleShot(2500,self.reject)
+            QTimer.singleShot(6500,self.reject)
             QTimer.singleShot(80,self.exercise)
 
         def exercise(self):
@@ -96,17 +97,50 @@ def edit_checks(root,src):
                 QTest.mouseRelease(self.canvas,Qt.LeftButton,pos=target)
                 assert self.value.x<50 and self.value.y<90
                 saved=self.value
+                timestamp=self.seek.value()
                 self.long.click()
-                assert self.seek.value()==1 and self.value==saved
+                assert self.seek.value()==self.cues[1].middle and self.value==saved
+                self.long.click()
+                assert self.seek.value()==timestamp
+                QTest.mouseClick(self.adjust,Qt.LeftButton,pos=QPoint(self.adjust.width()//4,15))
+                assert 25<self.value.y<29 and self.seek.value()==timestamp
                 self.center.click()
                 assert self.value.x==50
                 self.styleSwitch.g.button(1).click()
-                self.adjust.setValue(18)
-                self.long.click()
-                assert self.seek.value()==0 and self.value==Layout(50,50,18)
+                QTest.qWait(80)
+                self.canvas.grab()
+                assert self.value.custom and self.target=='video'
+                def drag(pt,dx,dy):
+                    a=pt.toPoint()
+                    b=a+QPoint(dx,dy)
+                    QTest.mousePress(self.canvas,Qt.LeftButton,pos=a)
+                    QTest.mouseMove(self.canvas,b)
+                    QTest.mouseRelease(self.canvas,Qt.LeftButton,pos=b)
+                    self.canvas.grab()
+                drag(self.canvas.videoBox.center(),24,20)
+                assert self.value.video_x>50 and self.value.video_y>42
+                drag(self.canvas.videoBox.bottomRight(),-38,-22)
+                assert self.value.video_scale<83
+                video=self.value
+                drag(self.canvas.handle.center(),-20,-40)
+                assert self.target=='text' and self.value.x<50 and self.value.y<90
+                drag(self.canvas.handle.topRight(),38,-10)
+                assert self.value.text_scale>100 and self.value.video_scale==video.video_scale
+                saved=self.value
+                QTest.mousePress(self.seek,Qt.LeftButton,pos=QPoint(12,15))
+                QTest.mouseMove(self.seek,QPoint(self.seek.width()//2,15))
+                QTest.mouseRelease(self.seek,Qt.LeftButton,pos=QPoint(self.seek.width()*3//4,15))
+                QTest.qWait(420)
+                assert self.value==saved and 2900<self.seek.value()<3060
+                assert self.displayed==self.seek.value() and self.canvas.cue==self.cues[1]
+                self.adjust.setValue(1350)
+                assert self.value.text_scale==135 and self.value.video_scale==video.video_scale
+                self.undo.click()
+                assert self.value==saved
                 self.restore()
                 assert self.value==self.preset
                 self.styleSwitch.g.button(1).click()
+                assert self.value==saved
                 observations.append(self.value)
                 self.apply.click()
             except Exception as error:
@@ -115,19 +149,21 @@ def edit_checks(root,src):
 
     with patch('export_ui.CaptionSheet',DrivenEditor):
         sheet.layoutButton.click()
-        assert observations==[Layout(50,50,18)],observations
+        assert len(observations)==1 and isinstance(observations[0],Layout),observations
         sheet.layoutButton.click()
     result=sheet.layoutOptions()
-    assert result==dict(x=50,y=50,gap=18)
-    assert '18%' in sheet.video.detail
+    assert result==asdict(observations[0])
+    assert '自定义' in sheet.video.detail
     sheet.video.click()
     assert sheet.layoutOptions() is None
     sheet.reject()
     disabled=ExportSheet(w,root,2,0,icon)
-    assert disabled.layoutButton.isHidden()
+    assert not disabled.layoutButton.isHidden()
     assert w.savedLayout() is None
     w.prefs.setValue(w.captionKey(),json.dumps(result))
-    assert w.savedLayout()==Layout(50,50,18)
+    assert w.savedLayout()==observations[0]
+    w.prefs.setValue(w.captionKey(),json.dumps(dict(x=50,y=50,gap=18)))
+    assert w.savedLayout().editable()==Layout(50,91,video_scale=82,video_y=41,custom=True)
     w.wave.a+=500
     assert w.savedLayout() is None
     w.close()
@@ -137,7 +173,9 @@ def video_checks(root,src):
     with wave.open(str(root/'中文.wav'),'wb') as output:
         output.setparams((1,2,24000,0,'NONE','NONE'))
         output.writeframes(bytes(4*24000*2))
-    for mode,layout in [('both',Layout(50,50,17)),('zh',Layout(40,32))]:
+    for mode,layout in [('both',Layout(50,91.5,video_scale=83,video_y=41.5,custom=True)),
+                        ('zh',Layout(40,32,video_x=42,video_y=60,video_scale=130,text_scale=135,custom=True)),
+                        ('off',Layout(video_scale=60,video_x=61,video_y=66,custom=True))]:
         out=root.parent/mode
         options=dict(action='export',project=root.name,items=['video','zh','both'],
                      directory=str(out),layout=vars(layout))
@@ -163,8 +201,11 @@ def video_checks(root,src):
                 if mode=='both':
                     assert bool((data[750:]>120).any())==visible
                     assert data[50:700,:120].max()<30
+                elif mode=='off':
+                    assert data[:300].max()<30 and data[:,:460].max()<30
+                    assert data[360:860,500:1430].max()>180
                 elif frame.time==.92:
-                    assert (data[256:321,400:880]>226).sum()>150
+                    assert (data[245:331,400:880]>226).sum()>150
 
 
 def check():

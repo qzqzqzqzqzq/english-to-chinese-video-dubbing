@@ -775,7 +775,7 @@ class Studio(QWidget):
             if self.subs.checkedId()!=2:subtitle+='  ·  '+self.align.checkedButton().text()
             layout=getattr(self,'options',{}).get('layout')
             if layout:
-                label='底部留空' if layout['gap'] else '自定义位置'
+                label='自定义' if layout.get('custom') or layout.get('gap') else '字幕位置'
                 subtitle=self.subs.checkedButton().text()+'  ·  '+label
             self.subsNote.setText(subtitle)
             self.sig.setEffect(preference(self.prefs))
@@ -878,6 +878,7 @@ class Studio(QWidget):
                     notify(self,'无法启动','无法加密本次关机授权。')
                     return
         self.remoteRunning=False;self.disconnected=False;self.powerMessage=''
+        self.translationError=False
         self.action=options['action'];self.options=options
         self.startms=self.wave.a;self.endms=self.wave.b
         if self.after.isChecked():self.switch(False,self.startms)
@@ -919,6 +920,9 @@ class Studio(QWidget):
                 elif t.startswith('DEST '):self.dest=Path(t[5:]);self.open.setEnabled(True)
                 elif t.startswith('STAGING '):self.staged.append(Path(t[8:]))
                 elif t.startswith('SAVED '):self.saved={k:Path(v) for k,v in json.loads(t[6:]).items()}
+                elif t.startswith('TRANSLATION_ERROR '):
+                    self.err=t.split(' ',1)[1]
+                    self.translationError=True
                 elif t.startswith('ERROR '):self.err=t[6:]
             except (ValueError,TypeError,KeyError):pass
 
@@ -941,10 +945,21 @@ class Studio(QWidget):
         if self.cancel:
             self.status(0,'已断开 · 远程任务继续运行' if self.disconnected else '已停止')
         elif code or not success:
+            if getattr(self,'translationError',False):
+                from ui_kit import Notice
+                title='翻译失败'
+                self.status(self.bar.progress,title)
+                dlg=Notice(self,title,self.err,'翻译设置')
+                dlg.keep.setText('关闭')
+                dlg.ok.kind='save'
+                accepted=dlg.exec()
+                dlg.deleteLater()
+                if accepted:self.configure()
+                return
             title='配音失败' if generated else '导出失败'
             self.status(0,title);notify(self,title,self.err or '请查看'+Path(self.log.name).name)
         else:
-            if 'video' in self.saved and self.subs.checkedId()!=2:
+            if 'video' in self.saved:
                 if 'layout' in self.options:
                     self.prefs.setValue(self.captionKey(),json.dumps(self.options['layout']))
                 else:self.prefs.remove(self.captionKey())

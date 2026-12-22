@@ -16,13 +16,52 @@ class Handler(BaseHTTPRequestHandler):
         data=json.dumps(obj).encode()
         self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(data)
     def do_GET(self):
+        if self.headers.get('x-api-key'):
+            assert self.headers['x-api-key']=='ant-key' and self.headers['anthropic-version']=='2023-06-01'
+            assert 'Authorization' not in self.headers
+            if self.path=='/v1/models':
+                self.reply({'data':[{'id':'claude-a'}],'last_id':'claude-a','has_more':True})
+            else:
+                assert self.path=='/v1/models?after_id=claude-a'
+                self.reply({'data':[{'id':'claude-b'}]})
+            return
+        if self.headers.get('x-goog-api-key'):
+            assert self.headers['x-goog-api-key']=='google-key' and 'Authorization' not in self.headers
+            if self.path=='/v1beta/models':
+                self.reply({'models':[{'name':'models/embed','supportedGenerationMethods':['embedContent']}],
+                            'nextPageToken':'ab+c'})
+            else:
+                assert self.path=='/v1beta/models?pageToken=ab%2Bc'
+                self.reply({'models':[{'name':'models/gemini-2.5-flash','supportedGenerationMethods':['generateContent']}]})
+            return
         assert self.path=='/v1/models'
         if self.headers.get('Authorization')!='Bearer local-test-secret':self.send_error(401);return
         self.reply({'data':[{'id':'test-B'},{'id':'test-A'}]})
     def do_POST(self):
-        assert self.headers['Authorization']=='Bearer local-test-secret'
         o=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         received.append(o)
+        result=json.dumps(dict(translations=[dict(id=1,zh='示例')]))
+        if self.path=='/v1/messages':
+            assert self.headers['x-api-key']=='ant-key' and self.headers['anthropic-version']=='2023-06-01'
+            assert o['system']==tr.PROMPT and o['max_tokens']>0
+            assert json.loads(o['messages'][0]['content'])['items'][0]['id']==1
+            self.reply({'content':[{'type':'thinking','thinking':'ignore'},{'type':'text','text':result}]})
+            return
+        if self.path.startswith('/v1beta/models/'):
+            assert self.path.endswith(':generateContent') and self.headers['x-goog-api-key']=='google-key'
+            assert o['systemInstruction']['parts'][0]['text']==tr.PROMPT
+            assert json.loads(o['contents'][0]['parts'][0]['text'])['items'][0]['id']==1
+            self.reply({'candidates':[{'finishReason':'STOP','content':{'parts':[{'thought':True,'text':'ignore'},{'text':result}]}}]})
+            return
+        assert self.headers['Authorization']=='Bearer local-test-secret'
+        if o['model']=='denied':
+            self.send_error(403)
+            return
+        if o['model']=='balance':
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(json.dumps({'error':{'code':'InsufficientBalance','message':'账户余额不足 local-test-secret'}}).encode())
+            return
         chat=self.path=='/v1/chat/completions'
         assert chat or self.path=='/v1/responses'
         doc=json.loads(o['messages'][1]['content'] if chat else o['input'])
@@ -65,6 +104,36 @@ def check():
         c=tr.load();assert c==d.config() and c.batch_chars==12345
         assert Settings().config()==c
         assert received[-1]['reasoning']=={'effort':'high'}
+        tr.CONFIG.write_bytes(tr.protect(json.dumps(vars(c)).encode()))
+        assert tr.load()==c
+        dialog=Settings()
+        for i,key in [(1,'ant-key'),(2,'google-key')]:
+            dialog.providers.g.button(i).click()
+            assert dialog.key.text()=='' and not dialog.model.currentText()
+            dialog.key.setText(key)
+            dialog.url.setText(url)
+            ids=tr.models(dialog.config())
+            assert ids==(['claude-a','claude-b'] if i==1 else ['gemini-2.5-flash'])
+            dialog.model.setCurrentText(ids[0])
+            dialog.effort.setCurrentIndex(dialog.effort.findData('high'))
+            native=dialog.config()
+            assert tr.test(native)=='示例'
+            if i==1:assert received[-1]['output_config']=={'effort':'high'}
+            else:
+                assert received[-1]['generationConfig']['thinkingConfig']=={'thinkingBudget':8192}
+                assert tr.test(replace(native,model='gemini-3-flash-preview'))=='示例'
+                assert received[-1]['generationConfig']['thinkingConfig']=={'thinkingLevel':'HIGH'}
+            native.save()
+            assert tr.load()==native and key.encode() not in tr.CONFIG.read_bytes()
+        dialog=Settings()
+        assert dialog.config()==native
+        dialog.providers.g.button(0).click()
+        assert dialog.config()==c
+        c.save()
+        try:tr.test(replace(c,model='denied'));raise AssertionError()
+        except tr.Error as error:assert '翻译服务 · Responses · HTTP 403' in str(error)
+        try:tr.test(replace(c,model='balance'));raise AssertionError()
+        except tr.Error as error:assert '余额不足' in str(error) and c.key not in str(error)
         assert tr.test(replace(c,api='chat'))=='测试中文1'
         assert received[-1]['reasoning_effort']=='high'
         tr.test(replace(c,effort=''));assert 'reasoning' not in received[-1]

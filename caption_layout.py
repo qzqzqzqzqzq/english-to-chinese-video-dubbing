@@ -23,10 +23,16 @@ def clamp(value, low, high):
 
 @dataclass(frozen=True)
 class Layout:
-    # x is a percentage of the canvas. y is relative to the active subtitle area.
+    # Centers and scales are percentages of the output canvas. Older projects
+    # stored y relative to a bottom band; keep reading those coordinates.
     x: float = 50
     y: float = 90
     gap: int = 0
+    video_x: float = 50
+    video_y: float = 50
+    video_scale: float = 100
+    text_scale: float = 100
+    custom: bool = False
 
     @classmethod
     def parse(cls, data):
@@ -37,8 +43,20 @@ class Layout:
             raise ValueError("字幕位置无效")
         if type(gap) is not int or (gap and not 8 <= gap <= 32):
             raise ValueError("字幕区域高度无效")
+        vx,vy,vs,ts=(data.get(k,d) for k,d in (('video_x',50),('video_y',50),
+                                              ('video_scale',100),('text_scale',100)))
+        custom=data.get('custom',False)
+        if type(custom) is not bool or not all(type(n) in (int,float) and math.isfinite(n)
+                                              for n in (vx,vy,vs,ts)):
+            raise ValueError("画面布局无效")
         low = 30 if gap else 4
-        return cls(clamp(x, 15, 85), clamp(y, low, 100-low), gap)
+        return cls(clamp(x,8,92),clamp(y,low,100-low),gap,clamp(vx,0,100),clamp(vy,0,100),
+                   clamp(vs,25,200),clamp(ts,40,250),custom)
+
+    def editable(self):
+        if not self.gap:return self
+        return Layout(self.x,100-self.gap+self.gap*self.y/100,video_scale=100-self.gap,
+                      video_y=(100-self.gap)/2,custom=True)
 
     @classmethod
     def preset(cls, mode, place):
@@ -48,15 +66,17 @@ class Layout:
     def geometry(self, width, height):
         # Keep output dimensions. Both sides of the padding land on chroma boundaries.
         w, h = width + width % 2, height + height % 2
-        vh = max(2, 2*round(h*(100-self.gap)/200))
-        vw = min(w, max(2, 2*round(w*vh/(2*h))))
-        left = ((w-vw)//4)*2
+        scale = (100-self.gap if self.gap else self.video_scale)/100
+        vh = max(2,2*round(h*scale/2))
+        vw = max(2,2*round(w*scale/2))
+        left = 2*round((w*self.video_x/100-vw/2)/2)
+        vtop = 0 if self.gap else 2*round((h*self.video_y/100-vh/2)/2)
         start = vh if self.gap else 0
         y = start + (h-start)*self.y/100
         # A sparse strip, not a full-resolution movie, holds the subtitle pixels.
-        half = max(1, int(min(.15*min(w,h), y-start, h-y)))
+        half = max(1,int(min(.15*min(w,h)*max(1,self.text_scale/100),y-start,h-y)))
         top = int((y-half)//2)*2
-        return Geometry(w, h, left, vw, vh, top, 2*half)
+        return Geometry(w,h,left,vw,vh,top,2*half,vtop)
 
 
 @dataclass(frozen=True)
@@ -68,15 +88,27 @@ class Geometry:
     video_height: int
     top: int
     strip_height: int
+    video_top: int = 0
+
+    def video_filter(self):
+        video = f'pad={self.width}:{self.height}:0:0:black'
+        w,h=self.video_width,self.video_height
+        if (w,h)!=(self.width,self.height):
+            # Reverse the small SAR adjustment made by scale when rounding to even pixels.
+            video += (f',scale={w}:{h}:flags=lanczos,'
+                      f'setsar=sar*{w*self.height}/{self.width*h}:max=65535')
+        # Clip overflow before padding. FFmpeg pad alone cannot accept negative offsets.
+        x,y=max(0,self.left),max(0,self.video_top)
+        cw=min(self.width,self.left+w)-x
+        ch=min(self.height,self.video_top+h)-y
+        if (cw,ch)!=(w,h):
+            video+=f',crop={cw}:{ch}:{x-self.left}:{y-self.video_top}'
+        if (cw,ch)!=(self.width,self.height):
+            video+=f',pad={self.width}:{self.height}:{x}:{y}:black'
+        return video
 
     def filters(self):
-        video = f'pad={self.width}:{self.height}:0:0:black'
-        if self.video_height != self.height:
-            # Reverse the small SAR adjustment made by scale when rounding to even pixels.
-            video += (f',scale={self.video_width}:{self.video_height}:flags=lanczos,'
-                      f'pad={self.width}:{self.height}:{self.left}:0:black,'
-                      f'setsar=sar*{self.video_width*self.height}/{self.width*self.video_height}:max=65535')
-        return (f'[0:v:0]{video}[picture];'
+        return (f'[0:v:0]{self.video_filter()}[picture];'
                 f'[picture][2:v:0]overlay=x=0:y={self.top}:eof_action=repeat:format=yuv420[out]')
 
 
@@ -159,7 +191,7 @@ def render_caption(geo, layout, cue, bilingual):
     x = w*layout.x/100
     safe = min(x,w-x)*2 - w*.06
     unit = min(geo.height, w*.80)
-    size = max(10, round(unit*(.044 if bilingual else .049)))
+    size = max(5, round(unit*(.044 if bilingual else .049)*layout.text_scale/100))
     stroke = max(1.,size*.072)
     spacing = .29*size
     available = max(1,min(h-3,h*.89))
@@ -171,7 +203,7 @@ def render_caption(geo, layout, cue, bilingual):
         for index, row in enumerate(cue.text):
             english = bilingual and index>0
             px = round(size*.81) if english else size
-            for path in _paths(row,px,width-2*stroke,english):
+            for path in _paths(row,px,max(1,width-2*stroke),english):
                 lines.append((path,path.boundingRect(),english))
         if not lines:
             return layer, QRectF()

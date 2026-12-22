@@ -44,6 +44,11 @@ class Settings(Sheet):
             h=QHBoxLayout();form.addLayout(h);return h
         def button(h,t,fn):
             b=Button(t,"save" if t=="保存配置" else "normal");h.addWidget(b);b.clicked.connect(fn);return b
+        self.drafts=tr.profiles()
+        self.provider=c.provider
+        self.providers=Segments(['OpenAI','Anthropic','Google Gemini'],self.switchProvider)
+        self.providers.g.button(tr.PROVIDERS.index(self.provider)).setChecked(True)
+        form.addWidget(self.providers)
         text('服务地址   ·   Base URL')
         self.url=QLineEdit(c.url);form.addWidget(self.url)
         text('密钥   ·   API Key')
@@ -57,24 +62,21 @@ class Settings(Sheet):
         self.model.setMinimumWidth(250);self.model.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         h.addWidget(self.model,1);self.refresh=button(h,'获取模型',lambda:self.send(True))
         h=row();h.addWidget(QLabel('接口类型'),12);h.addWidget(QLabel('思考强度'),10);h.addWidget(QLabel('每批原文字符数'),10)
-        h=row();self.api=QComboBox();self.api.addItems(['Responses','Chat Completions']);self.api.setCurrentIndex(int(c.api=='chat'));h.addWidget(self.api,12)
+        h=row();self.api=QComboBox();h.addWidget(self.api,12)
         self.effort=QComboBox()
-        for val,label in zip(tr.EFFORTS,['模型默认','关闭','最少','低','中','高','极高','最大']):
-            self.effort.addItem(label+('  ·  '+val if val else ''),val)
-        self.effort.setCurrentIndex(tr.EFFORTS.index(c.effort));h.addWidget(self.effort,10)
+        h.addWidget(self.effort,10)
         self.batch_chars=QComboBox()
         self.batch_chars.setEditable(True)
         self.batch_chars.setInsertPolicy(QComboBox.NoInsert)
         self.batch_chars.setValidator(QIntValidator(1,2147483647,self.batch_chars))
         self.batch_chars.addItems(['2000','5000','10000','15000','20000','30000'])
-        preset=self.batch_chars.findText(str(c.batch_chars))
-        self.batch_chars.setCurrentIndex(preset)
-        if preset<0:self.batch_chars.setEditText(str(c.batch_chars))
         self.batch_chars.setToolTip('可直接输入上限。按原文字符计数，包含空格和标点，优先在句末换批。')
         self.batch_chars.setAccessibleName('每批原文字符数')
         h.addWidget(self.batch_chars,10)
-        self.status=text('测试翻译会发送一句示例，按服务商标准计费。')
+        self.status=text('')
         self.status.setMinimumHeight(42);self.status.setStyleSheet('color:#c3b9e7;background:#262438;padding:9px;border-radius:6px')
+        self.setService(c)
+        self.model.currentTextChanged.connect(lambda _:self.fillEfforts(self.effort.currentData()))
         self.originalConfig=self.config()
         self.setupMotion()
         self.compute=ComputePage()
@@ -87,6 +89,40 @@ class Settings(Sheet):
         button(h,'取消',self.reject);self.save=button(h,'保存配置',self.commit);self.save.setObjectName('save')
         self.q=queue.Queue();self.timer=QTimer(self);self.timer.timeout.connect(self.poll)
         self.compute.busyChanged.connect(self.busy)
+    def switchProvider(self,index):
+        name=tr.PROVIDERS[index]
+        if self.provider==name:return
+        old=self.config()
+        self.drafts[self.provider]=old
+        self.provider=name
+        self.setService(self.drafts.get(name,tr.Config(url=tr.BASES[name],
+                        api='responses' if name=='openai' else name,
+                        batch_chars=old.batch_chars or tr.DEFAULT_BATCH_CHARS)))
+
+    def setService(self,c):
+        self.api.clear()
+        for kind in (('responses','chat') if c.provider=='openai' else (c.api,)):
+            self.api.addItem(tr.FORMATS[kind],kind)
+        self.api.setCurrentIndex(self.api.findData(c.api))
+        self.api.setEnabled(self.api.count()>1)
+        self.url.setText(c.url)
+        self.key.setEchoMode(QLineEdit.Password)
+        self.eye.setText('显示')
+        self.key.setText(c.key)
+        self.model.clear()
+        self.model.setEditText(c.model)
+        self.fillEfforts(c.effort)
+        preset=self.batch_chars.findText(str(c.batch_chars))
+        self.batch_chars.setCurrentIndex(preset)
+        if preset<0:self.batch_chars.setEditText(str(c.batch_chars))
+        self.status.setText('测试翻译会发送一句示例，按服务商标准计费。')
+
+    def fillEfforts(self,selected):
+        labels=dict(zip(tr.EFFORTS,['模型默认','关闭','最少','低','中','高','极高','最大']))
+        self.effort.clear()
+        for val in tr.efforts(self.api.currentData(),self.model.currentText()):
+            self.effort.addItem(labels[val]+('  ·  '+val if val else ''),val)
+        self.effort.setCurrentIndex(max(0,self.effort.findData(selected)))
     def setupMotion(self):
         page=QWidget()
         self.pages.addWidget(page)
@@ -147,7 +183,7 @@ class Settings(Sheet):
         self.eye.setText('隐藏' if hidden else '显示')
     def config(self):
         value,valid=self.batch_chars.validator().locale().toInt(self.batch_chars.currentText().strip())
-        return tr.Config(self.url.text().strip(),self.key.text().strip(),self.model.currentText().strip(),self.effort.currentData(),['responses','chat'][self.api.currentIndex()],value if valid else 0)
+        return tr.Config(self.url.text().strip(),self.key.text().strip(),self.model.currentText().strip(),self.effort.currentData(),self.api.currentData(),value if valid else 0)
     def commit(self):
         if self.compute.running:return
         try:
@@ -177,7 +213,8 @@ class Settings(Sheet):
         self.accept()
     def busy(self,b):
         self.tabs.setEnabled(not b)
-        for w in [self.url,self.key,self.model,self.api,self.effort,self.batch_chars,self.save,self.test,self.refresh]:w.setEnabled(not b)
+        for w in [self.providers,self.url,self.key,self.model,self.effort,self.batch_chars,self.save,self.test,self.refresh]:w.setEnabled(not b)
+        self.api.setEnabled(not b and self.api.count()>1)
     def send(self,listing):
         c=self.config()
         try:c.validate(listing)
@@ -195,8 +232,10 @@ class Settings(Sheet):
         kind,data=self.q.get()
         if kind=='models':
             old=self.model.currentText().strip()
+            effort=self.effort.currentData()
             self.model.clear();self.model.addItems(data)
             self.model.setEditText(old)
+            self.fillEfforts(effort)
             self.status.setText(f'已获取 {len(data)} 个模型，请选择支持文本翻译的模型。')
             if self.model.isVisible():self.model.showPopup()
         elif kind=='test':self.status.setText('连接成功，示例译文为「'+data[:75]+'」')

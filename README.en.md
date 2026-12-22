@@ -13,7 +13,7 @@ Shengying is a Windows desktop app for dubbing English lectures, tutorials and t
 
 ## Quick start
 
-You need **Windows 10 or 11 and 64-bit Python 3.11**. Speech synthesis can use a local or remote NVIDIA GPU with BF16 support. The installer uses the CUDA 12.8 build of PyTorch. Bring an OpenAI-compatible translation endpoint, API key and model ID.
+You need **Windows 10 or 11 and 64-bit Python 3.11**. Speech synthesis can use a local or remote NVIDIA GPU with BF16 support. The installer uses the CUDA 12.8 build of PyTorch. Both compute modes use your configured OpenAI, Anthropic or Google Gemini endpoint for translation.
 
 Run these commands in PowerShell. The first install creates two Python environments and downloads several gigabytes of model files.
 
@@ -26,7 +26,7 @@ py -3.11 -X utf8 install.py
 
 The desktop interface is in Chinese. These are the controls you need for your first clip.
 
-1. **Settings → Translation (设置 → 翻译服务).** Enter the base URL and API key. Choose **获取模型** to fetch the model list or type a model ID. Select Responses or Chat Completions, set the reasoning effort your provider supports, then save.
+1. **Settings → Translation (设置 → 翻译服务).** Select OpenAI (Responses or Chat Completions), Anthropic (Messages) or Google Gemini (generateContent). Enter the base URL and API key. Choose **获取模型** to fetch the model list or type a model ID. Set the reasoning effort, test and save. Each provider has its own saved configuration.
 2. **Import (导入视频).** Choose **所选片段** for a selection or **完整视频** for the whole video. Drag the handles on the waveform to adjust the initial 20-second range. Choose Chinese, bilingual or no on-screen captions and place them at the top or bottom.
 3. **Generate (生成配音).** Press `Ctrl+Tab` to compare the source and dub at the same timecode. The app saves the audio and subtitles before export. You can close the app and reopen the same project later.
 4. **Export (导出).** Select any combination of files. The MP4 uses the caption settings from the main window. The separate SRT has its own language selector.
@@ -41,10 +41,10 @@ Clear **合成视频** to skip video encoding when exporting only audio or subti
 
 ### When captions cover the picture
 
-Select Chinese or bilingual captions in the main window. Open **Export → Composed video → Caption layout (导出 → 合成视频 → 字幕布局)**. Scrub through the cues or click **预览长句** to check how a long line wraps.
+Open **Export → Composed video → Edit layout (导出 → 合成视频 → 编辑布局)**. Click or drag the green timeline to preview a time in the source. Click **预览长句** to check how a long line wraps, then **返回原位** to return.
 
 - **Overlay (画面内)** lets you drag the captions and fine-tune their position with the arrow keys. **水平居中** centers them horizontally at the current height.
-- **Bottom margin (底部留空)** shrinks the picture proportionally and keeps it centered at the top. Captions sit in a black band that takes up 8%–32% of the frame height. Black side margins preserve the full picture.
+- **Custom (自定义)** lets you select and move the video and captions independently. Drag a corner or use the purple slider to resize. The canvas crops overflow and fills empty areas with black. Press Ctrl+Z to undo. You can also frame the video with captions off.
 
 Apply the layout to the full video or selected clip. Every cue shares the same position. After a successful export, the app remembers the layout for that video, range and caption settings. You can change it without regenerating speech. Text already embedded in the source remains visible.
 
