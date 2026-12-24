@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QApplication,QWidget,QStackedWidget,QVBoxLayout,Q
 import translator as tr
 import remote_config
 from compute_ui import ComputePage
+from project_ui import About
 from ui_kit import Sheet,Button,Segments,app_identity
 from motion import MotionCard, STAGES, EFFECT_KEY, EFFECTS, preference
 from PySide6.QtGui import QIcon,QIntValidator
@@ -28,8 +29,8 @@ class Settings(Sheet):
         try:c=tr.load()
         except tr.Error:c=tr.Config()
         self.v.setSpacing(11);self.title("设置")
-        self.tabs=Segments(['翻译服务','动效','算力'],self.changePage)
-        self.tabs.setFixedWidth(311)
+        self.tabs=Segments(['翻译服务','动效','算力','关于'],self.changePage)
+        self.tabs.setFixedWidth(374)
         header=self.v.itemAt(0).widget().layout()
         header.insertWidget(1,self.tabs)
         header.insertStretch(2,1)
@@ -81,6 +82,8 @@ class Settings(Sheet):
         self.setupMotion()
         self.compute=ComputePage()
         self.pages.addWidget(self.compute)
+        self.about=About(self,getattr(parent,'hub',None))
+        self.pages.addWidget(self.about)
         h=QHBoxLayout();self.v.addLayout(h)
         self.test=button(h,'测试翻译',lambda:self.send(False))
         self.cycleButton=button(h,'暂停轮播',self.toggleCycle)
@@ -184,6 +187,10 @@ class Settings(Sheet):
     def config(self):
         value,valid=self.batch_chars.validator().locale().toInt(self.batch_chars.currentText().strip())
         return tr.Config(self.url.text().strip(),self.key.text().strip(),self.model.currentText().strip(),self.effort.currentData(),self.api.currentData(),value if valid else 0)
+    def pendingEdits(self):
+        return (self.config()!=self.originalConfig or self.compute.profile()!=self.compute.original
+                or EFFECTS[self.effects.g.checkedId()]!=self.initialEffect
+                or self.about.auto.isChecked()!=self.prefs.value('updates/auto',True,type=bool))
     def commit(self):
         if self.compute.running:return
         try:
@@ -209,7 +216,9 @@ class Settings(Sheet):
                 return
         if effect!=self.initialEffect:
             self.prefs.setValue(EFFECT_KEY,effect)
-            self.prefs.sync()
+        if self.about.auto.isChecked()!=self.prefs.value('updates/auto',True,type=bool):
+            self.prefs.setValue('updates/auto',self.about.auto.isChecked())
+        self.prefs.sync()
         self.accept()
     def busy(self,b):
         self.tabs.setEnabled(not b)

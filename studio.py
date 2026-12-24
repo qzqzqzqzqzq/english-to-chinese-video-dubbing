@@ -8,6 +8,8 @@ from PySide6.QtMultimedia import QMediaPlayer,QAudioOutput,QVideoSink
 import av, numpy as np,imageio_ffmpeg
 import translator as llm
 from settings_ui import Settings
+from project_ui import ProjectHub,available
+from project_service import VERSION
 from compute_ui import RemoteRun
 import remote_config
 from motion import MotionCard, preference
@@ -269,6 +271,7 @@ class Studio(QWidget):
         self.assetTimer.timeout.connect(self.refreshAssets)
         self.offset=self.length=self.startms=0;self.stopAt=None;self.dirty=False
         self.prefs=QSettings('ShengYing','Video')
+        self.hub=ProjectHub(self)
         self.setWindowIcon(QIcon(str(root/'assets/shengying.ico')))
         main=row(self,True,13);main.setContentsMargins(21,8,21,16)
         self.titlebar=TitleRow(self);main.addWidget(self.titlebar)
@@ -278,6 +281,9 @@ class Studio(QWidget):
         label(head,'','sep').setFixedSize(1,18);head.addSpacing(4)
         self.filename=label(head,'视频配音','file',1)
         for title in self.titlebar.findChildren(QLabel):title.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.newVersion=btn(head,'有更新',lambda:self.hub.showUpdate(self,available(self.prefs)),'save')
+        self.newVersion.hide()
+        self.hub.changed.connect(self.updateBadge)
         self.open=btn(head,'',self.reveal,'icon','open','输出文件夹');self.open.setEnabled(False)
         self.settings=btn(head,'设置',self.configure,'','settings','翻译服务、动效与算力')
         self.add=btn(head,'导入视频',self.choose,'','add')
@@ -707,6 +713,11 @@ class Studio(QWidget):
         self.settings.setText('设置' if not self.compute or self.compute.mode=='local'
                               else self.compute.label+'  ·  设置')
 
+    def updateBadge(self):
+        item=available(self.prefs)
+        self.newVersion.setVisible(bool(item and not self.busy and self.prefs.value('updates/auto',True,type=bool)))
+        if item:self.newVersion.setToolTip('查看声映 '+item.tag+' 的更新内容')
+
     def refreshAssets(self):
         self.assetTimer.stop()
         if not self.src or self.busy:return
@@ -739,6 +750,7 @@ class Studio(QWidget):
         if self.busy:
             dlg.tabs.g.button(0).setEnabled(False)
             dlg.tabs.g.button(2).setEnabled(False)
+            dlg.tabs.g.button(3).setEnabled(False)
             dlg.changePage(1)
         self.sig.obscured=True;self.sig.syncTimer()
         try:ok=dlg.exec()
@@ -748,6 +760,7 @@ class Studio(QWidget):
         if ok:
             self.sig.setEffect(preference(self.prefs))
             self.refreshCompute()
+            self.updateBadge()
         valid=self.refresh_model();self.refreshAssets()
         return ok and valid
 
@@ -763,6 +776,7 @@ class Studio(QWidget):
 
     def controls(self,busy):
         self.busy=busy;self.wave.editable=not busy
+        self.updateBadge()
         for b in [self.add,self.cutIn,self.cutOut,*self.edits,*self.scope.buttons(),*self.subs.buttons(),*self.align.buttons()]:b.setEnabled(not busy)
         self.go.kind='stop' if busy else 'primary'
         self.bar.active(busy)
@@ -980,6 +994,7 @@ class Studio(QWidget):
                 text='已导出   ·   '+'、'.join(LABELS[k] for k in self.saved)
             self.open.setEnabled(True)
             self.status(100,text)
+            if 'video' in self.saved:self.hub.exported()
     def closeEvent(self,e):
         if self.busy and self.remoteRunning:
             if not self.remoteChoice(True):
@@ -990,9 +1005,19 @@ class Studio(QWidget):
 if __name__=='__main__':
     app_identity()
     app=QApplication(sys.argv);app.setStyle('Fusion');app.setStyleSheet(style)
+    app.setApplicationVersion(VERSION)
     lock=QLockFile(str(root/'.dub/video.lock'))
     if not lock.tryLock(0):notify(None,'声映','工作台已打开。');sys.exit()
     w=Studio();w.show()
     p=Path(sys.argv[1]) if len(sys.argv)>1 else Path(w.prefs.value('last',str(sample)))
     if p.is_file():w.load(p)
-    sys.exit(app.exec())
+    w.hub.start()
+    result=app.exec()
+    if w.hub.restart:
+        w.prefs.sync()
+        lock.unlock()
+        args=['-X','utf8',str(root/'studio.py')]
+        if w.src:args.append(str(w.src))
+        if not QProcess.startDetached(sys.executable,args,str(root))[0]:
+            notify(None,'更新已安装','请重新打开工作台。')
+    sys.exit(result)

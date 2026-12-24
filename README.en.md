@@ -93,7 +93,17 @@ Each job uses a single reference voice, so single-speaker recordings work best. 
 - `--kokoro` adds the offline Kokoro voices for the audio-only tools. Combine it with `--studio-only` for an audio-only installation.
 - Drop audio files onto **拖入音频-只生成讲稿.cmd** for a draft, **拖入音频-本地配音.cmd** for local Kokoro speech or **拖入音频-在线男声.cmd** for an online voice. The online voice option sends Mandarin text to Microsoft's speech service.
 
+## Updates and project support
+
+Go to **Settings → About (设置 → 关于)** to see the installed version, check for updates or disable automatic checks. The app checks public GitHub Releases at most once a day automatically, without signing in. A new version appears in the header when the studio is idle. Review the notes, skip that release or confirm the update.
+
+Official Git clones on a clean `main` branch can fast-forward to the release tag and restart. Use the release page for ZIP installations, conflicting files, local edits, divergent branches or dependency changes.
+
+After three successful MP4 exports, the studio may invite you to star the project once. It skips the invitation if GitHub CLI confirms you already starred it. Only the explicit Star button submits a star through the signed-in GitHub CLI account. You can also open the project page from About.
+
 ## Development and tests
+
+To publish, commit a three-part number in `VERSION`, then create a matching stable GitHub Release on that commit and mark it latest. For example, use tag `v0.1.1` for version `0.1.1`. Branch pushes, tags alone and prereleases do not trigger update notices.
 
 The speech worker uses CUDA Graphs for the 15 predictor steps in each audio frame. For each new batch shape it checks the generated codes against the original predictor using the same inputs and random state. Capture failures trigger direct decoding. A mismatch switches back to the original predictor. Waveform decoding uses smaller groups of complete sentences to bound memory use.
 
