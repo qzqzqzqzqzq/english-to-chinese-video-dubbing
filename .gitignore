@@ -30,6 +30,9 @@ Thumbs.db
 .DS_Store
 
 # Dropped files, per-input projects, experiments and exports
+/projects/
+/exports/
+# Protect untracked personal material already present on developer machines.
 /视频输出/
 /导出/
 /跨语言试听/

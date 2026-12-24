@@ -11,6 +11,8 @@
 
 <sub>演示使用本地生成的波动课程样片。画面来自实际工作台，处理进度经过模拟和加速。动图无声。</sub>
 
+新版从 `projects/` 读取项目，默认导出到 `exports/`。旧版项目和缓存不会自动导入。请保留原有素材和已导出的成片。
+
 ## 第一次使用
 
 准备 **Windows 10/11 和 64 位 Python 3.11**。配音使用支持 BF16 的 NVIDIA 显卡，可以选本机或远程 Linux 实例。安装脚本使用 CUDA 12.8 版 PyTorch。翻译使用外接语言模型，支持 OpenAI、Anthropic 和 Google Gemini 的原生接口。切换本机或远程算力只影响语音合成。
@@ -20,8 +22,8 @@
 ```powershell
 git clone https://github.com/qzqzqzqzqzq/english-to-chinese-video-dubbing.git
 cd english-to-chinese-video-dubbing
-py -3.11 -X utf8 install.py
-.\视频配音工作台.cmd
+py -3.11 -X utf8 scripts/install.py
+.\launch.cmd
 ```
 
 1. 打开 **设置 → 翻译服务**，选择 OpenAI（Responses 或 Chat Completions）、Anthropic（Messages）或 Google Gemini（generateContent）。填写服务地址和密钥，点「获取模型」或输入模型 ID，选择思考强度，测试并保存。各服务分别保存配置，只有当前选中的服务参与翻译。
@@ -51,13 +53,13 @@ py -3.11 -X utf8 install.py
 运行以下命令即可在本机生成上图的英文样片。需要 Windows 的英语（美国）语音包，生成样片无需调用翻译服务。
 
 ```powershell
-.\.dub\venv\Scripts\python.exe -X utf8 make_sample.py
-.\视频配音工作台.cmd ".dub\demo\Wave interference.mp4"
+.\scripts\sample.cmd
+.\launch.cmd ".dub\demo\Wave interference.mp4"
 ```
 
 ## 使用趣算云或其他 SSH 主机
 
-1. 如果只使用远程显卡，本机运行 `py -3.11 -X utf8 install.py --studio-only` 即可。已有用户也可以用这条命令补装 SSH 依赖。
+1. 如果只使用远程显卡，本机运行 `py -3.11 -X utf8 scripts/install.py --studio-only` 即可。已有用户也可以用这条命令补装 SSH 依赖。
 2. 准备一台支持 SSH 命令、SFTP、Python 3 和 NVIDIA 驱动的 Linux 实例。建议选 Python 3.11 或 3.12 并提供 venv。趣算云镜像中的 `/data/miniconda/envs/torch` 可用时，程序会检测并复用兼容的 CUDA 版 PyTorch 和 torchaudio，其他依赖装到独立环境。此类镜像优先从清华 PyPI 镜像和魔搭下载依赖与模型，模型文件逐一校验 SHA-256。通用部署使用 PyPI、PyTorch 下载站和 Hugging Face，缺少合适的 Python 时会尝试 uv。
 3. 打开 **设置 → 算力 → 趣算云** 或 **通用 SSH**。粘贴连接命令，如 `ssh -p 2222 root@gpu.example.com`，填写 SSH 密码或选择私钥。点「连接并部署」，核对主机指纹。首次部署默认使用远端 `~/.shengying`。主目录可用空间低于 16 GB 时，程序会尝试使用空间更大的可写数据盘，通过 `~/.shengying/storage` 链接到安装目录。如果所选磁盘仍低于建议值，可以在提示中选择「继续部署」。测试配音下载校验成功后点「保存配置」。
 4. 点 **远程配音**。识别、翻译请求、对齐和导出由工作台执行。远端保留待配音的中文台词、时长、参考音色、逐句音频与运行日志，以便续做。请使用可信实例。SSH 配置由 Windows 当前账户加密保存。
@@ -67,10 +69,10 @@ py -3.11 -X utf8 install.py
 
 ## 长视频与续做
 
-- **保留进度。** 识别结果、译稿和已合成的语句会写入 `视频输出/`。停止后，保持源文件路径、内容、选段和模型配置不变，重新生成即可复用缓存。
+- **保留进度。** 识别结果、译稿和已合成的语句会写入 `projects/video/`。停止后，保持源文件路径、内容、选段和模型配置不变，重新生成即可复用缓存。
 - **控制翻译批次。** 默认每批最多 10,000 个原文字符，优先按句切分。可以在设置里调整。服务暂时不可用时会显示重试倒计时。
 - **自动并行配音。** 工作台按预计朗读时长分组，结合显存、温度和处理速度调整每批句数。进度区会显示当前并行数。显存不足时自动拆批，长时间高温时会暂停降温。导出顺序仍按原片时间轴排列。
-- **只改一句。** 在对应项目的 `OpenAI_*/讲稿.json` 中修改 `zh` 字段并保存，再次生成。没有变化的台词可以复用。语速调整较大的片段列在 `建议复核.txt`。
+- **只改一句。** 在对应项目的 `profile-*/transcript.json` 中修改 `zh` 字段并保存，再次生成。没有变化的台词可以复用。语速调整较大的片段列在 `review.txt`。
 
 ## 哪些数据会离开电脑？
 
@@ -85,12 +87,12 @@ py -3.11 -X utf8 install.py
 
 ## 其他用法
 
-- `py -3.11 -X utf8 install.py --check` 在本机核对已安装环境与模型文件。
+- `py -3.11 -X utf8 scripts/install.py --check` 在本机核对已安装环境与模型文件。
 - `--studio-only` 跳过本机 GPU 环境和 Qwen 模型，可使用远程配音、识别和讲稿功能。
 - `--kokoro` 额外安装音频工具使用的 Kokoro 模型。仅做音频时可与 `--studio-only` 组合。
-- 将音频拖到对应 CMD，可以只生成讲稿、使用本机 Kokoro 或使用在线男声。**在线男声**会把中文台词发送给微软的语音服务。
+- 将音频拖到 `scripts/audio-draft.cmd` 生成讲稿，拖到 `scripts/audio-local.cmd` 使用本机 Kokoro，拖到 `scripts/audio-online.cmd` 使用在线男声。**在线男声**会把中文台词发送给微软的语音服务。
 
-更多快捷键和输出目录见[使用说明](使用说明.txt)。
+更多快捷键和输出目录见[使用说明](docs/user-guide.md)。
 
 ## 更新与项目支持
 
@@ -106,14 +108,24 @@ py -3.11 -X utf8 install.py
 
 语音进程默认用 CUDA Graphs 重放每帧的 15 步编码。在首次使用每种批量大小时，程序用相同输入和随机状态核对原模型输出。图捕获失败会切换到直接推理，编码校验失败则使用原生预测器。波形解码按显存预算分组，每句话完整解码。
 
-排查兼容性问题时，可以在启动工作台的终端设置 `SHENGYING_VOICE_ENGINE`（`graph`、`direct` 或 `stock`）和 `SHENGYING_BATCH_SIZE`（并行上限 1–16）。运行 `.\.dub\lab\env\Scripts\python.exe -X utf8 test_voice_cuda.py` 可在本机验证编码、随机状态和回退路径。
+排查兼容性问题时，可以在启动工作台的终端设置 `SHENGYING_VOICE_ENGINE`（`graph`、`direct` 或 `stock`）和 `SHENGYING_BATCH_SIZE`（并行上限 1–16）。
 
 工作台使用 PySide6。主程序和语音模型各自使用独立环境，以便分别管理识别和合成依赖。安装工作台及英语（美国）语音包后，可以运行下面的测试。测试会生成本机样片，使用本地模拟翻译接口和替代音频进行导出验证，无需真实密钥。
 
 ```powershell
 $python = ".\.dub\venv\Scripts\python.exe"
-foreach ($test in Get-ChildItem -Filter "test_*.py") {
-    & $python -X utf8 $test.FullName
-    if ($LASTEXITCODE -ne 0) { throw $test.Name }
-}
+py -3.11 -m pip --python $python install -r requirements-dev.txt
+& $python -m ruff check src tests scripts
+& $python -m ruff format --check src tests scripts
+& $python -m pyright --pythonpath $python
+& $python -X utf8 -m pytest -q
 ```
+
+在独立语音环境中运行 CUDA 编码一致性和回退测试。
+
+```powershell
+$env:PYTHONPATH = "$PWD\src"
+.\.dub\lab\env\Scripts\python.exe -X utf8 tests/integration/test_voice_cuda.py
+```
+
+模块依赖、进程通信和项目结构见[架构说明](docs/architecture.md)。

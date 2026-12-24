@@ -11,6 +11,8 @@ Shengying is a Windows desktop app for dubbing English lectures, tutorials and t
 
 <sub>The silent walkthrough shows the desktop app with a locally generated lesson on waves. Processing progress is simulated and sped up.</sub>
 
+This version reads projects from `projects/` and defaults to `exports/`. It does not import older projects or caches. Keep your previous media and exports.
+
 ## Quick start
 
 You need **Windows 10 or 11 and 64-bit Python 3.11**. Speech synthesis can use a local or remote NVIDIA GPU with BF16 support. The installer uses the CUDA 12.8 build of PyTorch. Both compute modes use your configured OpenAI, Anthropic or Google Gemini endpoint for translation.
@@ -20,8 +22,8 @@ Run these commands in PowerShell. The first install creates two Python environme
 ```powershell
 git clone https://github.com/qzqzqzqzqzq/english-to-chinese-video-dubbing.git
 cd english-to-chinese-video-dubbing
-py -3.11 -X utf8 install.py
-.\视频配音工作台.cmd
+py -3.11 -X utf8 scripts/install.py
+.\launch.cmd
 ```
 
 The desktop interface is in Chinese. These are the controls you need for your first clip.
@@ -53,13 +55,13 @@ Apply the layout to the full video or selected clip. Every cue shares the same p
 Generate the lesson shown above using an installed Windows English (United States) speech voice. Creating the example requires no translation account.
 
 ```powershell
-.\.dub\venv\Scripts\python.exe -X utf8 make_sample.py
-.\视频配音工作台.cmd ".dub\demo\Wave interference.mp4"
+.\scripts\sample.cmd
+.\launch.cmd ".dub\demo\Wave interference.mp4"
 ```
 
 ## Using FunHPC or an SSH server
 
-1. For remote synthesis only, run `py -3.11 -X utf8 install.py --studio-only` on Windows. Existing installs can use the same command to add the SSH dependency.
+1. For remote synthesis only, run `py -3.11 -X utf8 scripts/install.py --studio-only` on Windows. Existing installs can use the same command to add the SSH dependency.
 2. Choose a Linux GPU instance with SSH command access, SFTP, Python 3 and an NVIDIA driver. Python 3.11 or 3.12 with venv is preferred. On FunHPC images with `/data/miniconda/envs/torch`, the installer reuses compatible CUDA builds of PyTorch and torchaudio and installs the other dependencies in a separate environment. It tries the Tsinghua PyPI mirror and ModelScope first and verifies each model file against a pinned SHA-256 digest. Generic deployments use PyPI, PyTorch downloads and Hugging Face, with uv as a fallback for missing Python environments.
    On first deployment, if the home volume has less than 16 GB free, the installer looks for a writable data volume with more space and links the installation directory at `~/.shengying/storage`. If the selected volume still has less than 16 GB free, select **继续部署** to proceed anyway.
 3. Go to **Settings → Compute (设置 → 算力)**. Select **趣算云** or **通用 SSH**. Paste a command such as `ssh -p 2222 root@gpu.example.com` and enter the SSH password or choose a private key. Click **连接并部署**, check the host fingerprint and save after the test audio downloads successfully.
@@ -70,10 +72,10 @@ Generate the lesson shown above using an installed Windows English (United State
 
 ## Working with long recordings
 
-- **Resume a job.** The app saves recognition results, translations and synthesized lines under `视频输出/`. Keep the source file, path, selection and model settings unchanged to reuse them after stopping.
+- **Resume a job.** The app saves recognition results, translations and synthesized lines under `projects/video/`. Keep the source file, path, selection and model settings unchanged to reuse them after stopping.
 - **Adjust translation batches.** The default limit is 10,000 source characters per request. The app prefers sentence boundaries and displays a retry countdown during temporary outages.
 - **Automatic speech batching.** The worker groups lines by estimated speaking time and adjusts concurrency using free GPU memory, temperature and observed speed. The progress area shows the batch size. The worker splits failed batches and pauses to cool down when needed. The final track follows the original timeline.
-- **Fix a line.** Edit its `zh` field in the project's `OpenAI_*/讲稿.json`, save and generate again. Unchanged lines can reuse cached speech. Check `建议复核.txt` for lines that needed substantial changes in speed.
+- **Fix a line.** Edit its `zh` field in the project's `profile-*/transcript.json`, save and generate again. Unchanged lines can reuse cached speech. Check `review.txt` for lines that needed substantial changes in speed.
 
 ## Where your data goes
 
@@ -88,10 +90,10 @@ Each job uses a single reference voice, so single-speaker recordings work best. 
 
 ## Installation options and audio tools
 
-- `py -3.11 -X utf8 install.py --check` verifies the installed environments and model files offline.
+- `py -3.11 -X utf8 scripts/install.py --check` verifies the installed environments and model files offline.
 - `--studio-only` skips the local GPU environment and Qwen weights. Use it for remote synthesis, transcription and draft workflows.
 - `--kokoro` adds the offline Kokoro voices for the audio-only tools. Combine it with `--studio-only` for an audio-only installation.
-- Drop audio files onto **拖入音频-只生成讲稿.cmd** for a draft, **拖入音频-本地配音.cmd** for local Kokoro speech or **拖入音频-在线男声.cmd** for an online voice. The online voice option sends Mandarin text to Microsoft's speech service.
+- Drop audio files onto **scripts/audio-draft.cmd** for a draft, **scripts/audio-local.cmd** for local Kokoro speech or **scripts/audio-online.cmd** for an online voice. The online voice option sends Mandarin text to Microsoft's speech service.
 
 ## Updates and project support
 
@@ -107,14 +109,24 @@ To publish, commit a three-part number in `VERSION`, then create a matching stab
 
 The speech worker uses CUDA Graphs for the 15 predictor steps in each audio frame. For each new batch shape it checks the generated codes against the original predictor using the same inputs and random state. Capture failures trigger direct decoding. A mismatch switches back to the original predictor. Waveform decoding uses smaller groups of complete sentences to bound memory use.
 
-To troubleshoot, set `SHENGYING_VOICE_ENGINE` to `graph`, `direct` or `stock` and optionally set `SHENGYING_BATCH_SIZE` to a ceiling from 1 to 16 before launching the studio. Run `.\.dub\lab\env\Scripts\python.exe -X utf8 test_voice_cuda.py` to check generated codes, RNG state and fallback behavior locally.
+To troubleshoot, set `SHENGYING_VOICE_ENGINE` to `graph`, `direct` or `stock` and optionally set `SHENGYING_BATCH_SIZE` to a ceiling from 1 to 16 before launching the studio.
 
 The PySide6 studio and the speech synthesizer run in separate environments to isolate their dependencies. After installing the studio and a Windows English (United States) speech voice, run the checks below. They generate a local sample and use a mock translation server and synthetic test audio for export. No API key is needed.
 
 ```powershell
 $python = ".\.dub\venv\Scripts\python.exe"
-foreach ($test in Get-ChildItem -Filter "test_*.py") {
-    & $python -X utf8 $test.FullName
-    if ($LASTEXITCODE -ne 0) { throw $test.Name }
-}
+py -3.11 -m pip --python $python install -r requirements-dev.txt
+& $python -m ruff check src tests scripts
+& $python -m ruff format --check src tests scripts
+& $python -m pyright --pythonpath $python
+& $python -X utf8 -m pytest -q
 ```
+
+Use the speech environment to check CUDA predictor parity and fallback behavior.
+
+```powershell
+$env:PYTHONPATH = "$PWD\src"
+.\.dub\lab\env\Scripts\python.exe -X utf8 tests/integration/test_voice_cuda.py
+```
+
+See the [architecture guide](docs/architecture.md) for package boundaries, job events and project storage.
