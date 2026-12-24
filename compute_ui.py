@@ -9,11 +9,11 @@ from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, Signal, QSize
 from PySide6.QtGui import (QColor, QPainter, QPen, QLinearGradient, QRadialGradient,
                            QPainterPath, QPolygonF, QFontMetrics)
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QFileDialog, QStackedWidget, QCheckBox, QComboBox)
+                               QFileDialog, QCheckBox, QComboBox)
 
 import remote_config as config
 import remote_voice
-from ui_kit import Button, Segments, Sheet, font, tween, run
+from ui_kit import Button, Segments, Sheet, PageStack, font, tween, run
 
 
 def caption(text, secondary=False):
@@ -176,7 +176,7 @@ class ComputePage(QWidget):
         main.addWidget(self.modes)
         self.art=DeviceArt()
         main.addWidget(self.art)
-        self.stack=QStackedWidget()
+        self.stack=PageStack()
         main.addWidget(self.stack,1)
         local=QWidget()
         form=QVBoxLayout(local)

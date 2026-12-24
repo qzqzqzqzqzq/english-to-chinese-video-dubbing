@@ -1,18 +1,20 @@
 """Release checks, in-app update confirmation and optional project support."""
-import math
+from html import escape
+import re
 import queue
 import threading
 import time
 
-from PySide6.QtCore import Qt, QObject, QTimer, Signal, QPointF, QRectF, QUrl, QSize
+from PySide6.QtCore import Qt, QObject, QTimer, Signal, QUrl, QSize
 from shiboken6 import isValid
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF, QRadialGradient, QDesktopServices
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QWidget, QLabel, QHBoxLayout, QVBoxLayout,
-                               QPlainTextEdit, QFrame)
+                               QTextEdit, QFrame)
 
 import project_service as service
 from compute_ui import Switch
-from ui_kit import Button, Sheet, tween, run
+from ui_kit import Button, HoverHint, Sheet, TitleRow, win_button
+from project_art import Action, Artwork
 
 
 def background(owner,work,done):
@@ -67,94 +69,113 @@ def invite_due(prefs):
     return count>=3
 
 
-class StarArt(QWidget):
+def action(line,text,symbol,callback,kind='normal'):
+    b=Action(text,symbol,kind)
+    b.clicked.connect(callback)
+    line.addWidget(b)
+    return b
+
+
+def hero(sheet,scene,title):
+    sheet.setWindowTitle(title)
+    sheet.v.setContentsMargins(0,0,0,0)
+    sheet.v.setSpacing(0)
+    art=Artwork(scene)
+    sheet.v.addWidget(art)
+    bar=TitleRow(art)
+    header=QHBoxLayout(bar)
+    header.setContentsMargins(12,3,12,0)
+    header.addStretch()
+    win_button(header,'close','关闭',sheet.reject)
+    layout=QVBoxLayout(art)
+    layout.setContentsMargins(0,3,0,0)
+    layout.addWidget(bar)
+    layout.addStretch()
+    body=QVBoxLayout()
+    body.setSpacing(12)
+    body.setContentsMargins(24,0,24,23)
+    sheet.v.addLayout(body)
+    return art,body
+
+
+class Status(QLabel):
+    """An empty status takes up no space and never opens a separate dialog."""
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(113)
-        self.level=0.
-        self.flash=tween(self,self.animate,650)
+        self.setTextFormat(Qt.PlainText)
+        self.setStyleSheet('color:#bfb6de;font-size:13px')
+        self.setWordWrap(True)
+        self.hide()
 
-    def animate(self,value):
-        self.level=value
-        self.update()
-
-    def paintEvent(self,event):
-        with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
-            p.translate(self.width()/2,self.height()/2)
-            t=self.level
-            glow=QRadialGradient(0,0,56)
-            glow.setColorAt(0,QColor(248,178,80,int(44+50*t)))
-            glow.setColorAt(1,Qt.transparent)
-            p.fillRect(QRectF(-102,-60,204,120),glow)
-            for i in range(12):
-                a=i*math.pi/6+.24
-                d=42+12*(i%2)+16*t
-                p.setPen(QPen(QColor('#c9b0ff' if i%2 else '#ffdc93'),1.9,Qt.SolidLine,Qt.RoundCap))
-                pt=QPointF(1.54*d*math.cos(a),.8*d*math.sin(a))
-                p.drawLine(pt,pt*(1.05+.17*math.sin(t*math.pi)))
-            r=30+6*math.sin(t*math.pi)
-            star=QPolygonF()
-            for i in range(10):
-                a=i*math.pi/5-math.pi/2
-                star.append(QPointF(math.cos(a),math.sin(a))*r*(.53 if i%2 else 1))
-            p.setPen(QPen(QColor('#ffe1a6'),3,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
-            p.setBrush(QColor(255,199,92,round(40+215*t)))
-            p.drawPolygon(star)
+    def setText(self,text):
+        super().setText(text)
+        self.setVisible(bool(text))
 
 
 class Support(Sheet):
     def __init__(self,parent,account,starred):
         super().__init__(parent)
-        self.setFixedWidth(484)
-        self.title('支持声映')
+        self.setFixedWidth(434)
         self.account=account
-        self.art=StarArt()
-        self.v.addWidget(self.art)
-        self.head=label('喜欢这次的配音吗？','#f7f4ff',19)
+        self.art,body=hero(self,'star','支持声映')
+        self.head=label('喜欢这次的配音吗？','#faf7ff',21)
+        self.head.setWordWrap(False)
+        self.head.setStyleSheet("font:21px 'Noto Sans SC Medium','Microsoft YaHei UI';color:#faf7ff")
         self.head.setAlignment(Qt.AlignCenter)
-        self.v.addWidget(self.head)
-        self.info=label('')
+        body.addWidget(self.head)
+        self.info=Status()
         self.info.setAlignment(Qt.AlignCenter)
-        self.v.addWidget(self.info)
-        link=label(service.REPO,'#aca2ca',12)
-        link.setAlignment(Qt.AlignCenter)
-        self.v.addWidget(link)
-        line=row(self.v)
+        body.addWidget(self.info)
+        body.addSpacing(1)
+        line=row(body)
         line.addStretch()
-        self.dismiss=button(line,'不用了',self.reject)
-        self.go=button(line,'在 GitHub 上 Star',self.submit,'save')
+        self.dismiss=button(line,'不用了',self.reject,'quiet')
+        self.dismiss.setFixedWidth(92)
+        self.go=action(line,'在 GitHub 上 Star','star',self.submit,'save')
+        self.go.setFixedWidth(188)
+        self.art.action=self.go
+        line.addStretch()
         if starred:self.thanks()
         elif account:
-            self.info.setText(f'点击后将使用 GitHub 账号 @{account} 为声映点亮一颗星。')
-        else:self.web('如果声映帮你节省了时间，欢迎到 GitHub 给项目点一颗星。')
+            hint=f'使用 @{account} 为声映添加 GitHub Star'
+            self.go.setAccessibleDescription(hint)
+            self.go.setToolTip(hint)
+            self.hint=HoverHint(self.panel)
+            self.go.installEventFilter(self.hint)
+        else:self.web()
 
-    def web(self,message):
+    def web(self,message=''):
         self.account=''
         self.info.setText(message)
-        self.go.setText('打开 GitHub')
-        self.go.setEnabled(True)
+        self.go.setText('前往 GitHub 点 Star')
+        self.go.setToolTip('')
+        self.go.setAccessibleDescription('打开声映的 GitHub 项目页')
+        self.go.busy(False)
 
     def submit(self):
         if not self.account:
             if open_page(service.HOME):self.accept()
-            else:self.info.setText('浏览器未能打开，请在 GitHub 搜索下方仓库。')
+            else:self.info.setText('未能打开浏览器，请稍后重试。')
             return
         account=self.account
-        self.go.setDisabled(True)
-        self.go.setText('正在提交…')
+        self.go.busy(True)
+        self.go.setText('正在点亮')
         background(self,lambda:service.star_after_click(account),self.finishedStar)
 
     def finishedStar(self,ok,error):
         if ok:self.thanks()
-        else:self.web('未能确认 Star 状态，可以前往 GitHub 查看。')
+        else:self.web('可以前往 GitHub 查看 Star 状态。')
 
     def thanks(self):
-        self.head.setText('已点亮，感谢支持')
-        self.info.setText('你已为声映点过 Star。')
+        self.head.setText('谢谢你的 Star！')
+        self.info.setText('')
+        self.go.busy(False)
         self.go.hide()
+        self.art.action=None
+        self.dismiss.kind='normal'
         self.dismiss.setText('完成')
-        run(self.art.flash,0.,1.)
+        self.dismiss.setFixedWidth(136)
+        self.art.celebrate()
 
 
 def support(parent,prefs,state,automatic=False):
@@ -246,31 +267,78 @@ class ProjectHub(QObject):
         background(self,service.star_status,checked)
 
 
+def notesView(parent,notes,width):
+    view=QTextEdit(parent)
+    view.setReadOnly(True)
+    view.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+    view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    view.setStyleSheet("""
+        QTextEdit{border:0;background:transparent;color:#d9dbea;
+            font:14px 'MiSans','Noto Sans SC','Microsoft YaHei UI'}
+        QScrollBar:vertical{width:5px;background:transparent}
+        QScrollBar::handle:vertical{background:#4d4b64;border-radius:2px;min-height:18px}
+        QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}
+    """)
+    # Accept text only. Even Markdown containing remote images is never loaded.
+    parts=[]
+    for text in notes.splitlines():
+        text=text.strip()
+        if not text:continue
+        heading=text.startswith('#')
+        text=re.sub(r'^(?:#+|[-*·•+]|\d+\.)\s+', '', text)
+        text=re.sub(r'!?\[([^\]]*)\]\([^)]+\)',r'\1',text).replace('**','').replace('\x60','')
+        if not text.strip():continue
+        prefix='' if heading else '<span style="color:#b697ff">•</span>&nbsp;&nbsp;'
+        parts.append('<p style="margin:0 0 8px;line-height:145%">'+prefix+escape(text)+'</p>')
+    view.document().setDocumentMargin(0)
+    view.setHtml(''.join(parts))
+    # The hidden editor initially has a 100 px viewport. Measure at final width.
+    view.ensurePolished()
+    measure=view.document().clone()
+    measure.setTextWidth(width)
+    view.setFixedHeight(min(193,round(measure.size().height())+7))
+    if not parts:view.hide()
+    return view
+
+
 class ReleaseSheet(Sheet):
     def __init__(self,parent,item):
         super().__init__(parent)
         self.item=item
         self.skipped=False
         self.installing=False
-        self.setFixedWidth(525)
-        self.title('发现新版本')
-        self.v.addWidget(label('声映    v'+service.VERSION+'    →    '+item.tag,'#c7b5ff',18))
-        self.notes=QPlainTextEdit()
-        self.notes.setReadOnly(True)
-        self.notes.setPlainText(item.notes or '在 GitHub 查看此版本的变化。')
-        self.notes.setFixedHeight(143)
-        self.notes.setStyleSheet('background:#151620;border:0;border-radius:10px;color:#e0e0ef;padding:9px')
-        self.v.addWidget(self.notes)
-        git=(service.ROOT/'.git').exists() and service.executable('git')
-        self.status=label('更新后会重新打开工作台。' if git else '在 GitHub 发布页下载新版本。')
-        self.v.addWidget(self.status)
-        line=row(self.v)
-        self.skip=button(line,'跳过此版',self.skipVersion)
+        self.setFixedWidth(526)
+        self.art,body=hero(self,'release','发现新版本')
+        text=QVBoxLayout()
+        text.setSpacing(3)
+        text.setContentsMargins(26,0,0,0)
+        text.addWidget(label('发现新版本','#c4b7ff',14))
+        title=label('声映  '+item.tag,'#ffffff',26)
+        title.setStyleSheet("font:25px 'Noto Sans SC Medium','Microsoft YaHei UI';color:#fcfaff")
+        text.addWidget(title)
+        text.addWidget(label('当前版本  v'+service.VERSION,'#b7b7cf',13))
+        container=self.art.layout()
+        container.insertLayout(1,text)
+        container.setSpacing(0)
+        container.itemAt(0).widget().setFixedHeight(36)
+        git=bool((service.ROOT/'.git').exists() and service.executable('git'))
+        self.notes=notesView(self.panel,item.notes,428)
+        heading=row(body)
+        if not self.notes.isHidden():
+            heading.addWidget(label('更新内容','#f1ecff',16))
+        heading.addStretch()
+        body.addWidget(self.notes)
+        self.status=Status()
+        body.addWidget(self.status)
+        divider(body)
+        line=row(body)
+        self.skip=button(line,'跳过此版',self.skipVersion,'quiet')
         line.addStretch()
-        self.link=button(line,'发布页 ↗',lambda:open_page(item.page))
-        self.install=button(line,'更新并重启',self.confirm,'save')
-        self.install.setVisible(bool(git))
-        if not git:self.link.kind='save'
+        self.install=action(line,'更新并重启','update',self.confirm,'save')
+        self.install.setVisible(git)
+        self.link=action(heading if git and not self.notes.isHidden() else line,
+                         '发布说明' if git else '前往发布页','external',
+                         lambda:open_page(item.page),'quiet' if git else 'save')
 
     def skipVersion(self):
         self.skipped=True
@@ -281,9 +349,9 @@ class ReleaseSheet(Sheet):
 
     def confirm(self):
         self.installing=True
-        self.install.setDisabled(True)
+        self.install.busy(True)
         self.skip.setDisabled(True)
-        self.status.setText('正在核对发布版本并下载更新…')
+        self.status.setText('正在核对版本并下载更新…')
         item=self.item
         def update():
             latest=service.latest()
@@ -297,9 +365,16 @@ class ReleaseSheet(Sheet):
         if error:
             self.status.setText(error)
             self.skip.setEnabled(True)
-            self.install.setEnabled(True)
+            self.install.busy(False)
             self.adjustSize()
         else:self.accept()
+
+
+def divider(layout):
+    line=QFrame()
+    line.setFixedHeight(1)
+    line.setStyleSheet('background:#343541')
+    layout.addWidget(line)
 
 
 class About(QWidget):
@@ -309,80 +384,100 @@ class About(QWidget):
         self.prefs=settings.prefs
         layout=QVBoxLayout(self)
         layout.setContentsMargins(0,5,0,6)
-        layout.setSpacing(12)
-        card=QFrame()
-        card.setObjectName('brand')
-        card.setStyleSheet('QFrame#brand{border-radius:14px;background:qlineargradient('
-                          'x1:0,y1:0,x2:1,y2:0,stop:0 #322750,stop:1 #1d2c48)}')
-        header=QHBoxLayout(card)
-        header.setContentsMargins(22,20,22,20)
+        layout.setSpacing(15)
+        self.art=Artwork('brand')
+        header=QHBoxLayout(self.art)
+        header.setContentsMargins(21,0,0,0)
         header.setSpacing(15)
         logo=QLabel()
         logo.setPixmap(settings.windowIcon().pixmap(QSize(54,54),self.devicePixelRatioF()))
         header.addWidget(logo)
         stack=QVBoxLayout()
-        header.addLayout(stack,1)
-        stack.addWidget(label('声映','#f7f4ff',22))
+        header.addLayout(stack)
+        stack.setSpacing(5)
+        stack.addStretch()
+        line=row(stack)
+        title=label('声映')
+        title.setStyleSheet("font:23px 'Noto Sans SC Medium','Microsoft YaHei UI';color:#faf8ff")
+        line.addWidget(title)
+        self.version=label('v'+service.VERSION)
+        self.version.setWordWrap(False)
+        self.version.setStyleSheet('background:#554a76;color:#ede7ff;border-radius:9px;'
+                                   'font-size:12px;padding:1px 8px')
+        line.addWidget(self.version,0,Qt.AlignVCenter)
+        line.addStretch()
         stack.addWidget(label('英文视频转中文配音','#cfc6ef',13))
-        self.version=label('v'+service.VERSION,'#d4c5ff',16)
-        header.addWidget(self.version)
-        layout.addWidget(card)
-        layout.addSpacing(4)
-        line=row(layout)
-        line.addWidget(label('版本更新','#eeecf8',16),1)
-        self.view=button(line,'查看更新',self.viewRelease)
-        self.check=button(line,'检查更新',self.manual,'save')
+        stack.addStretch()
+        header.addStretch()
+        layout.addWidget(self.art)
+        def section():
+            card=QFrame()
+            card.setObjectName('aboutSection')
+            card.setStyleSheet('QFrame#aboutSection{border-radius:14px;background:#232531;border:1px solid #323441}')
+            layout.addWidget(card)
+            content=QVBoxLayout(card)
+            content.setContentsMargins(17,13,17,13)
+            content.setSpacing(11)
+            return content
+        content=section()
+        line=row(content)
+        stack=QVBoxLayout()
+        stack.setSpacing(2)
+        line.addLayout(stack,1)
+        stack.addWidget(label('版本更新','#f6f3ff',16))
+        self.info=Status()
+        stack.addWidget(self.info)
+        self.view=action(line,'查看更新','update',self.viewRelease,'save')
+        self.check=action(line,'检查更新','refresh',self.manual)
+        divider(content)
         self.auto=Switch('启动时自动检查更新')
         self.auto.setChecked(self.prefs.value('updates/auto',True,type=bool))
         self.auto.moveThumb(float(self.auto.isChecked()))
-        layout.addWidget(self.auto)
-        self.info=label('每天最多检查一次，有新版时在工作台顶部提示。')
-        layout.addWidget(self.info)
-        layout.addStretch()
-        line=row(layout)
+        content.addWidget(self.auto)
+        line=row(section())
         line.addWidget(label('开源项目','#eeecf8',16),1)
-        button(line,'GitHub ↗',lambda:open_page(service.HOME))
-        self.star=button(line,'支持声映',self.openSupport)
-        layout.addWidget(label(service.REPO,'#aaa9c4',13))
+        action(line,'GitHub','external',lambda:open_page(service.HOME),'quiet')
+        self.star=action(line,'给我们点个 Star','star',self.openSupport,'save')
+        self.star.setFixedWidth(165)
+        layout.addStretch()
         if hub:hub.changed.connect(self.sync)
         self.sync()
 
     def sync(self):
         item=available(self.prefs)
         self.view.setVisible(bool(item and self.hub))
-        if item and self.hub:
-            self.info.setText('新版本 '+item.tag+' 可用。')
-        else:
-            self.info.setText('每天最多检查一次，有新版时在工作台顶部提示。')
+        self.info.setText('可更新至 '+item.tag if item and self.hub else '')
 
     def viewRelease(self):
         self.hub.showUpdate(self.window(),available(self.prefs))
 
+    def ready(self):
+        window=self.window()
+        return (self.isVisible() and window._closing is None
+                and QApplication.activeModalWidget() in (None,window))
+
     def manual(self):
-        self.check.setDisabled(True)
+        self.check.busy(True)
         self.view.setDisabled(True)
-        self.info.setText('正在检查 GitHub 发布版本…')
+        self.info.setText('')
         def checked(item,error):
             if not isValid(self):return
             self.view.setEnabled(True)
-            self.check.setEnabled(True)
-            if not self.isVisible():return
-            if error:self.info.setText(error)
-            elif not item:self.info.setText('GitHub 暂无正式发布版本。')
-            elif not item.newer:self.info.setText('当前已是最新版本。')
+            self.check.busy(False)
+            if not self.ready():return
+            if error:self.info.setText('暂时无法检查，请稍后再试')
+            elif not item or not item.newer:self.info.setText('暂无新版本')
             elif self.hub:
-                self.info.setText('发现新版本 '+item.tag)
+                self.info.setText('可更新至 '+item.tag)
                 self.hub.showUpdate(self.window(),item)
-            else:
-                self.info.setText('发现新版本 '+item.tag+'，请从工作台检查并安装。')
+            else:self.info.setText('发现新版本 '+item.tag)
         if self.hub:self.hub.check(checked)
         else:background(self,service.latest,checked)
 
     def openSupport(self):
-        self.star.setDisabled(True)
-        self.star.setText('正在检查…')
+        self.star.busy(True)
         def checked(state,error):
-            self.star.setEnabled(True)
-            self.star.setText('支持声映')
-            if self.isVisible():support(self.window(),self.prefs,state or ('',None))
+            self.star.busy(False)
+            if self.ready():
+                support(self.window(),self.prefs,state or ('',None))
         background(self,service.star_status,checked)

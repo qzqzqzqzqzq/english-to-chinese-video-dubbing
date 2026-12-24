@@ -75,6 +75,8 @@ class RemoteTests(unittest.TestCase):
                     label='继续部署' if accept else '取消'
                     for button in dlg.findChildren(Button):
                         if button.text()==label:
+                            # The modal stays active during the exit animation.
+                            timer.stop()
                             clicked.append(label)
                             button.click()
                             return

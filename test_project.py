@@ -10,7 +10,7 @@ from urllib.error import HTTPError
 
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 import project_service as service
 import project_ui as ui
@@ -193,6 +193,83 @@ class ProjectTests(unittest.TestCase):
             QTest.qWait(40)
             runner.call_args.args[-1](None,None)
         self.assertFalse(self.w.hub.checking)
+
+    def test_offline_checks_stay_inline(self):
+        settings=Settings(self.w)
+        settings.setAttribute(Qt.WA_DontShowOnScreen)
+        settings.changePage(3)
+        settings.show()
+        page=settings.about
+        self.assertTrue(page.info.isHidden())
+        with patch.object(service,'latest',side_effect=service.ProjectError('offline')), \
+                patch.object(ui,'ReleaseSheet') as release:
+            self.w.hub.autoCheck()
+            self.assertTrue(page.info.isHidden())
+            page.check.click()
+            self.assertTrue(page.check.isEnabled())
+            self.assertFalse(page.check.spin.isActive())
+            self.assertIn('稍后再试',page.info.text())
+            release.assert_not_called()
+        self.assertFalse(any(service.REPO in x.text() for x in page.findChildren(QLabel)))
+        settings.reject()
+        self.assertFalse(page.art.timer.isActive())
+
+    def test_release_notes_and_web_only(self):
+        with patch.object(service,'executable',return_value=None),patch.object(ui,'open_page') as page:
+            item=service.Release('v2.0.0','## 改进\n- **字幕** <img src="fake">\n'+'- 新功能\n'*40)
+            d=ui.ReleaseSheet(self.w,item)
+            d.setAttribute(Qt.WA_DontShowOnScreen)
+            d.show()
+            QTest.qWait(50)
+            self.assertIn('字幕 <img src="fake">',d.notes.toPlainText())
+            self.assertNotIn('**',d.notes.toPlainText())
+            self.assertGreater(d.notes.verticalScrollBar().maximum(),0)
+            self.assertTrue(d.install.isHidden())
+            d.link.click()
+            page.assert_called_once_with(item.page)
+            d.reject()
+        empty=ui.ReleaseSheet(self.w,service.Release('v2.0.0',''))
+        self.assertTrue(empty.notes.isHidden())
+
+    def test_modal_and_page_transitions(self):
+        with patch.object(ui.Sheet,'animated',return_value=True):
+            settings=Settings(self.w)
+            settings.setAttribute(Qt.WA_DontShowOnScreen)
+            settings.show()
+            settings.fade.setCurrentTime(55)
+            self.assertTrue(0<settings.lift.level<1)
+            self.assertFalse(settings.grab().isNull())
+            settings.fade.setCurrentTime(settings.fade.duration())
+            for index in (1,3,2,3):
+                settings.changePage(index)
+            self.assertTrue(settings.pages.cover.isVisible())
+            QTest.qWait(300)
+            self.assertIsNone(settings.pages.cover.old)
+            self.assertTrue(settings.about.art.isVisible())
+            d=ui.Support(settings,'example',False)
+            d.setAttribute(Qt.WA_DontShowOnScreen)
+            d.show()
+            self.assertTrue(d.art.timer.isActive())
+            self.assertTrue(d.info.isHidden())
+            self.assertFalse(any('@example' in x.text() or service.REPO in x.text()
+                                 for x in d.findChildren(QLabel)))
+            self.assertIn('@example',d.go.accessibleDescription())
+            veil=d.scrim
+            self.assertIsNot(veil,settings.scrim)
+            d.done(2)
+            d.reject()
+            QTest.qWait(230)
+            self.assertEqual(d.result(),2)
+            self.assertFalse(d.art.timer.isActive())
+            QTimer.singleShot(90,d.accept)
+            self.assertEqual(d.exec(),1)
+            self.assertIs(settings.panel._sheetVeil,veil)
+            QTest.qWait(320)
+            self.assertTrue(veil.isHidden())
+            self.assertTrue(settings.scrim.isVisible())
+            settings.close()
+            QTest.qWait(500)
+            self.assertTrue(self.w._sheetVeil.isHidden())
 
     def test_star_only_after_click(self):
         with patch.object(service,'star_after_click',return_value=True) as star,patch.object(ui,'open_page') as open_page:

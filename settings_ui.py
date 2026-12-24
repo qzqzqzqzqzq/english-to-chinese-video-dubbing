@@ -1,11 +1,11 @@
 import sys,threading,queue
 from PySide6.QtCore import Qt,QTimer,QSettings
-from PySide6.QtWidgets import (QApplication,QWidget,QStackedWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QLabel,QComboBox)
+from PySide6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QLabel,QComboBox)
 import translator as tr
 import remote_config
 from compute_ui import ComputePage
 from project_ui import About
-from ui_kit import Sheet,Button,Segments,app_identity
+from ui_kit import Sheet,Button,Segments,PageStack,app_identity
 from motion import MotionCard, STAGES, EFFECT_KEY, EFFECTS, preference
 from PySide6.QtGui import QIcon,QIntValidator
 from pathlib import Path
@@ -34,7 +34,7 @@ class Settings(Sheet):
         header=self.v.itemAt(0).widget().layout()
         header.insertWidget(1,self.tabs)
         header.insertStretch(2,1)
-        self.pages=QStackedWidget()
+        self.pages=PageStack()
         self.v.addWidget(self.pages,1)
         service=QWidget()
         form=QVBoxLayout(service);form.setContentsMargins(0,0,0,0);form.setSpacing(9)
